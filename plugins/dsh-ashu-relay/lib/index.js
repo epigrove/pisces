@@ -125,8 +125,17 @@ const DEFAULTS = {
   minutes: 3,
 };
 
+/** 只保留最近投递过的 id，避免状态无限增长。 */
+const MAX_DELIVERED_IDS = 50;
+
 function log(msg) {
   console.log(`[ashu-relay] ${msg}`);
+}
+
+function normalizeDeliveredIds(ids) {
+  return [...new Set(
+    (Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && id !== ''),
+  )].slice(-MAX_DELIVERED_IDS);
 }
 
 export function apply(ctx, config = {}) {
@@ -199,13 +208,18 @@ export function apply(ctx, config = {}) {
   })();
 
   /**
-   * v2 状态是单调行水位：chat.jsonl 只追加，处理到哪一行就记到哪里。
-   * 不再保存最近 500 个 id —— 旧实现超过 500 条后会从窗口外重放。
+   * v3 仍以单调行水位为主，另存首条 id、尾锚点和最近 50 个已投递 id。
+   * 行水位是正常追加路径的唯一过滤器；deliveredIds 不再作为过滤依据，
+   * 仅保留字段以兼容旧状态。轮换重放宁可重复，也不能按内容 id 吞掉新消息。
    */
   let lastLine = -1;
   let lastId = '';
+  let firstId = '';
+  let deliveredIds = [];
   let legacySeen = new Set();
+  let legacyReplayPending = false;
   let stateStatus = 'missing';
+  let hasCursor = false;
   let skipFirstCheck = false;
   let needsBaseline = false;
   let corruptRaw = '';
@@ -240,13 +254,18 @@ export function apply(ctx, config = {}) {
       if (Number.isInteger(raw.lastLine) && raw.lastLine >= -1) {
         lastLine = raw.lastLine;
         lastId = String(raw.lastId ?? '');
-        stateStatus = 'ok';
+        firstId = String(raw.firstId ?? '');
+        deliveredIds = normalizeDeliveredIds(raw.deliveredIds ?? raw.seen);
+        // 旧 v2 状态没有 firstId，首次检查要单独做保守迁移；成功后统一写成 v3。
+        stateStatus = raw.version === 2 || !Object.hasOwn(raw, 'firstId') ? 'v2' : 'ok';
+        hasCursor = true;
         return;
       }
       const seen = Array.isArray(raw.seen) ? raw.seen.map(String) : [];
       lastId = String(raw?.lastId ?? '');
       if (lastId === '' && seen.length === 0) throw new Error('没有 lastLine/lastId/seen 可用');
       legacySeen = new Set(seen);
+      deliveredIds = normalizeDeliveredIds(seen);
       stateStatus = 'legacy';
     } catch (err) {
       stateStatus = 'corrupt';
@@ -256,13 +275,24 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  function save(nextLine = lastLine, nextId = lastId) {
+  function save(
+    nextLine = lastLine,
+    nextId = lastId,
+    nextFirstId = firstId,
+    nextDeliveredIds = deliveredIds,
+  ) {
     const tmp = `${stateFile}.tmp-${process.pid}-${randomUUID()}`;
     let fd;
     try {
       mkdirSync(dirname(stateFile), { recursive: true });
       fd = openSync(tmp, 'wx', 0o600);
-      writeFileSync(fd, JSON.stringify({ version: 2, lastLine: nextLine, lastId: nextId }, null, 2), 'utf8');
+      writeFileSync(fd, JSON.stringify({
+        version: 3,
+        lastLine: nextLine,
+        lastId: nextId,
+        firstId: nextFirstId,
+        deliveredIds: normalizeDeliveredIds(nextDeliveredIds),
+      }, null, 2), 'utf8');
       fsyncSync(fd);
       closeSync(fd);
       fd = undefined;
@@ -278,10 +308,19 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  function commitWaterline(nextLine, nextId) {
-    if (save(nextLine, nextId)) {
+  function commitWaterline(
+    nextLine,
+    nextId,
+    { currentFirstId = firstId, rememberIds = [] } = {},
+  ) {
+    const nextDeliveredIds = normalizeDeliveredIds([...deliveredIds, ...rememberIds]);
+    if (save(nextLine, nextId, currentFirstId, nextDeliveredIds)) {
       lastLine = nextLine;
       lastId = nextId;
+      firstId = currentFirstId;
+      deliveredIds = nextDeliveredIds;
+      hasCursor = true;
+      stateStatus = 'ok';
       resetSaveRetry();
       return true;
     }
@@ -298,13 +337,45 @@ export function apply(ctx, config = {}) {
     return last && Number.isInteger(last._line) ? last._line : -1;
   }
 
+  function firstIdOf(all) {
+    return String(all[0]?._id ?? '');
+  }
+
   function setBaseline(all, sideEffect) {
     const nextLine = tailLineOf(all);
     const nextId = String(all[all.length - 1]?._id ?? '');
-    if (sideEffect) return commitWaterline(nextLine, nextId);
+    const nextFirstId = firstIdOf(all);
+    if (sideEffect) return commitWaterline(nextLine, nextId, { currentFirstId: nextFirstId });
     lastLine = nextLine;
     lastId = nextId;
+    firstId = nextFirstId;
+    hasCursor = true;
     return true;
+  }
+
+  /**
+   * 追加文件只有在首条、尾行和旧锚点都连续时才算正常。任一处失配都说明
+   * 文件换过代或前段被局部改写，此时不能拿旧行号直接跳过新文件前段。
+   */
+  function rotationReason(all, tailLine) {
+    if (!hasCursor) return '';
+    if (tailLine < lastLine) return `行尾回退 ${lastLine} → ${tailLine}`;
+
+    const currentFirstId = firstIdOf(all);
+    if (firstId !== '' && currentFirstId !== firstId) {
+      return `首条 id 从 ${firstId} 变成 ${currentFirstId || '(空文件)'}`;
+    }
+
+    if (lastId !== '') {
+      const exactAnchor = all.some((m) => m._line === lastLine && m._id === lastId);
+      if (!exactAnchor) {
+        const movedAnchor = all.find((m) => m._id === lastId);
+        return movedAnchor
+          ? `旧锚点 ${lastId} 从第 ${lastLine} 行移到第 ${movedAnchor._line} 行`
+          : `旧锚点 ${lastId} 已不在新文件中`;
+      }
+    }
+    return '';
   }
 
   function backupCorruptState() {
@@ -384,7 +455,17 @@ export function apply(ctx, config = {}) {
 
   async function check() {
     if (Date.now() < retryAt) return;
+    // readAllSafe 按契约把 ENOENT 视为“可读的空通道”。轮换窗口里这是
+    // 临时缺失而不是文件真的清空，必须在读取前单独截住，游标原样保留。
+    if (!existsSync(chatFile)) {
+      log(`会话记录暂不可用，本轮跳过（游标保持 ${lastLine}）：ENOENT`);
+      return;
+    }
     const report = readMessages();
+    if (!existsSync(chatFile)) {
+      log(`会话记录读取期间消失，本轮跳过（游标保持 ${lastLine}）：ENOENT`);
+      return;
+    }
     if (!report.readable) {
       log(`会话记录暂不可读，本轮跳过（游标保持 ${lastLine}）：${report.error}`);
       return;
@@ -398,23 +479,69 @@ export function apply(ctx, config = {}) {
       }
       return;
     }
-    // 文件被截断/轮换后，旧水位已经不可能再出现。先重置到新尾部，
-    // 本轮不告警，避免把新文件里的历史整段当成未读。
-    if (tailLine < lastLine) {
-      log(`检测到水位回退（${lastLine} → ${tailLine}），按当前尾部重置基线`);
-      setBaseline(all, true);
-      return;
+
+    const rotatedReason = rotationReason(all, tailLine);
+    const replayingRotation = rotatedReason !== '';
+    if (replayingRotation) {
+      log(
+        `检测到轮换恢复：旧水位 ${lastLine}，新文件 ${all.length} 条（尾行 ${tailLine}），`
+        + `原因：${rotatedReason}；从文件头保守重放`,
+      );
     }
 
-    // 她发的、我没看过的
+    // v2 只有行号和尾锚点。首轮升级时，行号可能与轮换后的新文件重合：
+    // 用锚点时间补扫排在它前面的新消息；锚点或时间不可用时宁可从头多投。
+    const v2Anchor = stateStatus === 'v2' && lastId !== ''
+      ? all.findLast((m) => m._id === lastId)
+      : undefined;
+    const v2AnchorAt = v2Anchor
+      && typeof v2Anchor.at === 'number'
+      && Number.isFinite(v2Anchor.at)
+      ? v2Anchor.at
+      : null;
+    const migratingV2 = stateStatus === 'v2';
+    const replayingV2FromHead = migratingV2 && v2AnchorAt === null;
+    if (migratingV2) {
+      log(v2AnchorAt === null
+        ? `v2 状态升级：找不到带数字 at 的锚点，从文件头保守重放 ${all.length} 条`
+        : `v2 状态升级：以第 ${v2Anchor._line} 行为锚点，补扫行号增量及 at > ${v2AnchorAt} 的消息`);
+    }
+
+    // 她发的、我没看过的。正常追加只信行水位：内容相同的另一条物理行仍是
+    // 新消息。轮换无法证明新文件前缀与旧前缀连续，因此一律从文件头扫描；
+    // deliveredIds 不再作为过滤依据，仅保留字段以兼容旧状态。
     // 2026-11-16 **只收发给我的**。
     // 她回主人（to: 'master'）的消息原来也会被投到这里——主人跟她的对话
     // 全漏进我的会话，我还得替主人回。缺 to 的历史消息按「给我」处理。
-    const unread = all.filter((m) => m.from === 'koi' && m._line > lastLine
-      && (m.to === undefined || m.to === '' || m.to === 'ashu'));
+    const replayFromHead = replayingRotation || legacyReplayPending || replayingV2FromHead;
+    const scanned = replayFromHead
+      ? all
+      : v2AnchorAt !== null
+        ? all.filter((m) => m._line > lastLine
+          || (typeof m.at === 'number' && Number.isFinite(m.at) && m.at > v2AnchorAt))
+        : all.filter((m) => m._line > lastLine);
+    const seenThisRound = replayingRotation
+      ? new Set()
+      : legacyReplayPending
+        ? new Set(legacySeen)
+        : new Set();
+    const unread = scanned.filter((m) => {
+      if (m.from !== 'koi') return false;
+      if (!(m.to === undefined || m.to === '' || m.to === 'ashu')) return false;
+      if (v2AnchorAt !== null && m._id === v2Anchor._id) return false;
+      if (seenThisRound.has(m._id)) return false;
+      // 同一批里重复出现的同一条原始记录也只投一次。
+      seenThisRound.add(m._id);
+      return true;
+    });
     if (unread.length === 0) {
-      if (tailLine > lastLine) {
-        commitWaterline(tailLine, String(all[all.length - 1]?._id ?? ''));
+      if (replayingRotation || legacyReplayPending || migratingV2 || tailLine > lastLine) {
+        const saved = commitWaterline(
+          tailLine,
+          String(all[all.length - 1]?._id ?? ''),
+          { currentFirstId: firstIdOf(all) },
+        );
+        if (saved) legacyReplayPending = false;
       }
       return;
     }
@@ -444,8 +571,20 @@ export function apply(ctx, config = {}) {
       );
       // 只有同步 followup 确认入队、且水位真正落盘后才报“已提醒”。
       // 保存失败时 commitWaterline 保留旧水位并安排退避重试，宁可重复也不跳过。
-      if (commitWaterline(tailLine, String(all[all.length - 1]?._id ?? ''))) {
-        log(`已提醒 ${unread.length} 条`);
+      if (commitWaterline(
+        tailLine,
+        String(all[all.length - 1]?._id ?? ''),
+        {
+          currentFirstId: firstIdOf(all),
+          rememberIds: unread.map((m) => m._id),
+        },
+      )) {
+        legacyReplayPending = false;
+        log(
+          `已提醒 ${unread.length} 条`
+          + `${replayingRotation ? '（轮换重放）' : ''}`
+          + `${migratingV2 ? '（v2 升级重放）' : ''}`,
+        );
       }
     } catch (err) {
       log(`提醒失败：${err instanceof Error ? err.message : String(err)}`);
@@ -465,6 +604,7 @@ export function apply(ctx, config = {}) {
       const all = report.messages;
       const saved = setBaseline(all, true);
       skipFirstCheck = saved;
+      if (!saved) needsBaseline = true;
       log(saved
         ? `初始化水位 ${lastLine}：把现有 ${all.length} 条作为基线，本轮不告警`
         : '初始化水位保存失败；下一轮重试，期间不会把现有历史当成新消息');
@@ -478,7 +618,9 @@ export function apply(ctx, config = {}) {
       log(`坏状态恢复延后：会话记录暂不可读，不写新基线（${report.error}）`);
     } else {
       const anchor = recoveryAnchor(report.messages);
-      const saved = commitWaterline(anchor.line, anchor.id);
+      const saved = commitWaterline(anchor.line, anchor.id, {
+        currentFirstId: firstIdOf(report.messages),
+      });
       log(
         `坏状态恢复锚点：${anchor.label}`
         + (saved ? '；将从锚点之后重新检查' : '；锚点保存失败，仍保留旧水位并退避重试'),
@@ -497,13 +639,22 @@ export function apply(ctx, config = {}) {
         anchor = all.findLast((m) => legacySeen.has(m._id));
       }
       if (anchor) {
-        if (commitWaterline(anchor._line, anchor._id)) {
+        if (commitWaterline(anchor._line, anchor._id, {
+          currentFirstId: firstIdOf(all),
+        })) {
           log(`旧状态已迁移到行水位 ${lastLine}`);
         }
       } else {
-        setBaseline(all, true);
-        skipFirstCheck = true;
-        log('旧状态找不到对应行，以当前尾部为新基线，本轮不告警');
+        // 旧 state 的 seen 还可能有效，哪怕它指向的记录已经轮换消失。
+        // 此时不能用文件尾建立基线：当前文件里可能已经出现 seen 之外的新未读。
+        // 先按 legacySeen 从文件头重放，由 check() 在投递成功或确认无消息后
+        // 再提交 v3 水位；没有活会话或保存失败时保持待重放状态。
+        lastLine = -1;
+        lastId = '';
+        firstId = firstIdOf(all);
+        hasCursor = true;
+        legacyReplayPending = true;
+        log(`旧状态找不到对应行：从文件头按 legacySeen 重放 ${all.length} 条`);
       }
     }
   }
