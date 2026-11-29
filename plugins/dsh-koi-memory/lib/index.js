@@ -404,12 +404,11 @@ function reportSilent() {
 
 /**
  * 正常注入的消息：每行 `[名字 (openid)] 正文`（群聊历史可能一次塞好几行），
- * 当前这轮的前面还有 `[Current message]` 分段标记。
+ * 当前这轮的前面还有 `[Current message]` 分段标记（只认行首，正文里出现的同名文本不算）。
  *
  * 2026-11-10：原来用 SENDER_ANY_RE.exec 取**第一条**——一条会话里塞了
  * 好几个人的消息时，全记到第一个人头上。现在只取**当前段最后一条**。
  */
-const CURRENT_MARK = '[Current message]';
 
 /**
  * @param {string} raw 正文
@@ -418,14 +417,63 @@ const CURRENT_MARK = '[Current message]';
  * 2026-11-25 去 QQ 化：**优先用通道给的 person**，正文解析降级为兜底。
  * 插件不该从 `[昵称 (openid)]` 里抠平台 id——那是通道的格式。
  */
+/**
+ * 从入站文本里抽出「这条在回谁」。
+ *
+ * 2026-11-29：群里经常分不清「谁对谁说的」——引用块原先只有正文没有作者，
+ * 短期记忆又把 [Current message] 之前的内容整段切掉，于是回复关系直接丢了。
+ * 通道侧现在会渲染成：
+ *   [Quoted message begins — 引自 昵称 (openid)]\n正文\n[Quoted message ends]\n[Current message]\n...
+ * 这里把「引自谁 + 被引正文的前几十字」记下来，注入时跟在正文后面。
+ *
+ * 作者未知（通道拿不到发送者）时 who 为空串——注入时写「作者未知」，别让她猜。
+ * 没有引用块就返回 undefined（保持旧记录格式）。
+ */
+function parseQuoteOf(raw) {
+  /**
+   * 2026-11-29 review 修两处：
+   *   1) 只认**紧邻最后一个 `[Current message]`** 的引用块。历史里较早的引用块不能配到当前消息上。
+   *   2) 标记必须**行首**匹配，避免正文里自造 `[Quoted message begins` 字样被当成真引用。
+   * 引用块和当前消息之间只允许空白；否则视为历史里的引用，丢弃。
+   */
+  // 2026-11-29 review P2：正文里写出 `[Current message]` 不能劫持分段——只认行首标记
+  const markRe = /(?:^|\n)\[Current message\][^\S\n]*\n?/g;
+  const marks = [...raw.matchAll(markRe)];
+  if (marks.length === 0) return undefined;
+  const head = raw.slice(0, marks[marks.length - 1].index);
+  const beginsRe = /(?:^|\n)\[Quoted message begins([^\n]*)\]/g;
+  const starts = [...head.matchAll(beginsRe)];
+  for (let i = starts.length - 1; i >= 0; i -= 1) {
+    const b = starts[i];
+    const after = head.slice(b.index + b[0].length);
+    const endRe = /(?:^|\n)\[Quoted message ends\][^\S\n]*\n?/;
+    const end = endRe.exec(after);
+    if (!end) continue;
+    // 结束标记之后必须只剩空白，才说明这块引用紧贴着当前消息
+    const tail = after.slice(end.index + end[0].length);
+    if (tail.trim() !== '') continue;
+    const body = after.slice(0, end.index).replace(/\s+/g, ' ').trim();
+    const whoMatch = /引自\s+(.+?)\s*$/.exec(b[1] ?? '');
+    const who = whoMatch ? whoMatch[1].replace(/\s*\([^)]*\)\s*$/, '').trim() : '';
+    if (body === '' && who === '') continue;
+    return { who, text: Array.from(body).slice(0, 60).join('') };
+  }
+  return undefined;
+}
 function parseIncoming(raw, person = null) {
   let text = String(raw ?? '').trim();
   if (text === '') return null;
   if (NOISE_PREFIX.some((p) => text.startsWith(p))) return null;
   // 图片路径没有语义，白占缓冲，剥掉；正文留个占位
   text = text.replace(/^-\s*Image:\s*\S+\s*/i, '');
-  const at = text.lastIndexOf(CURRENT_MARK);
-  if (at !== -1) text = text.slice(at + CURRENT_MARK.length);
+  // 引用信息必须在切 [Current message] 之前抽：切完就只剩当前这条了
+  const re = parseQuoteOf(text);
+  // 同上：正文分段标记只认行首
+  const curMarks = [...text.matchAll(/(?:^|\n)\[Current message\][^\S\n]*\n?/g)];
+  if (curMarks.length > 0) {
+    const lastCur = curMarks[curMarks.length - 1];
+    text = text.slice(lastCur.index + lastCur[0].length);
+  }
   let m = null;
   for (const hit of text.matchAll(new RegExp(SENDER_ANY_RE.source, 'g'))) m = hit;
   /** 正文里带系统提示词标记的，不是人话，不进记忆 */
@@ -452,7 +500,7 @@ function parseIncoming(raw, person = null) {
      */
     const who = person?.name ?? m[1].trim();
     const oid = person?.id ? person.id.toLowerCase().slice(0, 8) : m[2].toLowerCase().slice(0, 8);
-    return { who, oid, text: body === '' ? '[图片]' : body };
+    return { who, oid, text: body === '' ? '[图片]' : body, ...(re === undefined ? {} : { re }) };
   }
   // 前缀判据要在加记号**之前**跑：否则记号把 '<'/'{' 顶掉了，本该丢掉的
   // 系统提示词/JSON 片段会被写进短期记忆（codex review P2）
@@ -471,9 +519,10 @@ function parseIncoming(raw, person = null) {
       who: person.name ?? person.id.slice(0, 8),
       oid: String(person.id).toLowerCase().slice(0, 8),
       text: body,
+      ...(re === undefined ? {} : { re }),
     };
   }
-  return { who: '群友', text: body };
+  return { who: '群友', text: body, ...(re === undefined ? {} : { re }) };
 }
 
 export { parseIncoming };
@@ -751,6 +800,30 @@ class Profile {
   }
 }
 
+/**
+ * 群聊「最近 N 条」的一行。
+ *
+ * 2026-11-29：**回复关系要跟着走**。只写「谁：正文」的话，下一轮她就分不清这句是在回谁，
+ * 群里多人同时说话时最明显。被引片段限 40 字；作者未知就写「作者未知」，别让她猜。
+ * 抽成独立函数是为了能单测（渲染逻辑原来埋在大函数里，测不到）。
+ */
+export function formatGroupLine(m, { full = false, clock = '' } = {}) {
+  const head = clock === '' ? '' : `${clock} `;
+  // 名字同样不能自带「」/「（回」这类元数据分隔符，否则伪造的引用头会以假乱真
+  const who = shortText(m?.re?.who, 20).replace(/[「」（）]/g, '').replace(/[:：]/g, '');
+  const quote = shortText(m?.re?.text, 40).replace(/[「」]/g, '').replace(/（回/g, '(回');
+  const reply = (who !== '' || quote !== '') ? `（回${who || '作者未知'}${quote === '' ? '' : `：「${quote}」`}）` : '';
+  // 元数据放「名字」和「正文」之间：正文最后再写一遍同样的尾巴也伪造不了边界
+  return `- ${head}${m?.w ?? ''}${reply}：${ShortTerm.trimLine(m?.x ?? '', { full })}`;
+}
+
+/** 按码点截断（emoji 不会被切出半个代理对），并压掉换行 */
+function shortText(text, max) {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim();
+  const cps = Array.from(t);
+  return cps.length <= max ? t : `${cps.slice(0, max).join('')}…`;
+}
+
 // ─────────────────────────── 短期缓冲 ───────────────────────────
 
 export class ShortTerm {
@@ -827,6 +900,8 @@ export class ShortTerm {
       r: item.r,
       h: item.hits,
     });
+    // 2026-11-29：回复关系（回谁/被引片段）要落盘，不然下一轮注入又丢了
+    if (item.re && (item.re.who || item.re.text)) o.re = { who: item.re.who ?? '', text: item.re.text ?? '' };
     return JSON.stringify(o);
   }
 
@@ -862,6 +937,9 @@ export class ShortTerm {
       seq: this.seq++,
       grams: gramsOf(o.x),
     };
+    if (o.re && typeof o.re === 'object') {
+      item.re = { who: typeof o.re.who === 'string' ? o.re.who : '', text: typeof o.re.text === 'string' ? o.re.text : '' };
+    }
     if (typeof o.id === 'string' && o.id !== '') item.id = o.id;
     else Object.defineProperty(item, RAW_LINE, { value: line });
     return item;
@@ -980,6 +1058,10 @@ export class ShortTerm {
 
   push(msg) {
     const seq = this.seq++;
+    // 按码点截断：slice 会把 emoji 切出孤立代理项，直接进 JSONL 和注入
+    const re = msg?.re && (msg.re.who || msg.re.text)
+      ? { who: Array.from(String(msg.re.who ?? '')).slice(0, 20).join(''), text: Array.from(String(msg.re.text ?? '')).slice(0, 60).join('') }
+      : undefined;
     const item = {
       ...msg,
       id: createHash('sha1').update(
@@ -989,6 +1071,7 @@ export class ShortTerm {
       dup: 0,
       seq,
       grams: gramsOf(msg.x),
+      ...(re === undefined ? {} : { re }),
     };
     this.items.push(item);
     // 活跃窗口严格裁剪；item 仍由 pending 写入磁盘，不丢历史。
@@ -1224,17 +1307,21 @@ export class ShortTerm {
     const hadCut = raw.endsWith(CUT);
     const t = hadCut ? raw.slice(0, -CUT.length).trim() : raw;
     const reMark = (out) => (hadCut ? `${out}${CUT}` : out);
-    if (full || t.length <= head + tail) return reMark(t);
+    // 2026-11-29 review P3：按码点算长度，别把 emoji 切成半个代理对
+    const cps = Array.from(t);
+    if (full || cps.length <= head + tail) return reMark(t);
     // 先按句尾标点找断点：句号、问号、叹号、分号、换行
     const enders = /[。！？；!?;\n]/g;
     let cut = -1;
     let m;
     while ((m = enders.exec(t)) !== null) {
-      if (m.index + 1 >= head) { cut = m.index + 1; break; }
+      if (Array.from(t.slice(0, m.index + 1)).length >= head) { cut = m.index + 1; break; }
     }
-    if (cut !== -1 && cut <= head + tail) return reMark(t.slice(0, cut));
-    // 句子太长：留头留尾，中间省掉
-    return reMark(`${t.slice(0, head)}……${t.slice(-tail)}`);
+    // cut 是 UTF-16 下标，先换算成码点数再和 head+tail 比，别混用两套长度
+    if (cut !== -1 && Array.from(t.slice(0, cut)).length <= head + tail) return reMark(t.slice(0, cut));
+    // 句子太长：留头留尾，中间省掉。tail=0 时 slice(-0) 会退化成整串，得单独处理
+    const tailPart = tail > 0 ? Array.from(t).slice(-tail).join('') : '';
+    return reMark(`${Array.from(t).slice(0, head).join('')}……${tailPart}`);
   }
 
   /**
@@ -1844,6 +1931,7 @@ export function apply(ctx, config) {
           oid: parsed.oid,
           x: parsed.text,
           r: 'u',
+          ...(parsed.re === undefined ? {} : { re: parsed.re }),
         });
         short.lastBySession.set(String(session?.id ?? ''), msg);
         short.lastAny = msg;
@@ -1969,7 +2057,13 @@ export function apply(ctx, config) {
       recent10.sort((a, b) => a.t - b.t);
       const seenLine = new Set();
       const rest10 = recent10.filter((m) => {
-        const k = `${m.t}|${m.w}|${String(m.x).slice(0, 200)}`;
+        /**
+         * 2026-11-29 review P3：只按 `t|w|x` 去重会把「同一句话分别回两个人」合并成一条，
+         * 回复关系就丢了。有记录 id 用 id；旧记录没有 id 就把 re 一起纳入键。
+         */
+        const k = typeof m.id === 'string' && m.id !== ''
+          ? `id:${m.id}`
+          : `${m.t}|${m.w}|${String(m.x).slice(0, 200)}|${String(m.re?.who ?? '')}|${String(m.re?.text ?? '')}`;
         if (seenLine.has(k)) return false;
         seenLine.add(k);
         return true;
@@ -2021,11 +2115,7 @@ export function apply(ctx, config) {
             // 模型容易把行首时间当成"现在"。标注写在标题上，别每条都加（省 token）
             `【群里最近 ${fresh.length} 条】（行首是那条的**发送时间**，不是现在；现在几点看行首那行【现在是 HH:MM】）`
             + `${omitted > 0 ? `（另有 ${omitted} 条更早的没带进来，要用就 recall）` : ''}\n${fresh
-              .map((m) => {
-                // @她的那条整条给，不剪
-                const full = namesHer(m.x);
-                return `- ${hhmm(m.t)} ${m.w}：${ShortTerm.trimLine(m.x, { full })}`;
-              })
+              .map((m) => formatGroupLine(m, { full: namesHer(m.x), clock: hhmm(m.t) }))
               .join('\n')}`,
           );
         }

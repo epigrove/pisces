@@ -95,9 +95,18 @@ export function isOwnerPerson(source, owners = []) {
  */
 export function legacyKeyFromText(text) {
   const raw = String(text ?? '');
-  const mark = raw.lastIndexOf('[Current message]');
-  const body = mark === -1 ? raw : raw.slice(mark + '[Current message]'.length);
-  const re = /\[([^\]\n]{1,40})\s+\(([a-f0-9]{32})\)\]/gi;
+  /**
+   * 2026-11-29：分段标记只认**行首**（与 koi-memory 的解析一致）。
+   * 原来用任意位置的 lastIndexOf，正文里打一行同名文本就能把身份解析劫持到别人头上。
+   */
+  const marks = [...raw.matchAll(/(?:^|\n)\[Current message\][^\S\n]*\n?/g)];
+  const lastMark = marks.length > 0 ? marks[marks.length - 1] : null;
+  const body = lastMark === null ? raw : raw.slice(lastMark.index + lastMark[0].length);
+  /**
+   * sender 标记也要求**行首**：通道渲染是「[Current message]\n[名 (id)] 正文」，
+   * 正文里尾随的 `[假 (id)]` 不该被当成发送者（原来取最后一条会中招）。
+   */
+  const re = /(?:^|\n)\[([^\]\n]{1,40})\s+\(([a-f0-9]{32})\)\]/gi;
   let m;
   let last = null;
   while ((m = re.exec(body)) !== null) last = m;

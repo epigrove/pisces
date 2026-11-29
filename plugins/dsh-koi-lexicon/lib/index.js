@@ -543,6 +543,19 @@ function labelOf(score) {
   return '烦';
 }
 
+/**
+ * 引用作者名净化：和 memory 的 formatGroupLine 同一规则。
+ * 不跨包复用是因为依赖方向反过来会成环（memory -> lexicon）；
+ * 规则只有一句，重复一份比造新包划算。改这里时记得同步 memory。
+ * 2026-11-29 review：必须按码点截断并压平空白，否则名字里的 emoji 会被切半、
+ * 换行还能在注入里拆出额外结果行。
+ */
+export function scrubReplyAuthor(name) {
+  const flat = String(name ?? '').replace(/\s+/g, ' ').replace(/[「」（）]/g, '').replace(/[:：]/g, '').trim();
+  const cps = Array.from(flat);
+  return cps.length <= 20 ? flat : cps.slice(0, 20).join('');
+}
+
 export function apply(ctx, config = {}) {
   /**
    * 「谁是 owner」——**不再由代码硬判**。
@@ -1917,7 +1930,11 @@ ${selfLines.join('\n')}`);
                * 折中：有 sid 的按会话过滤（不串味）；没有 sid 的放行，但标出「无会话」。
                */
               if (sid !== '' && callerSid !== '' && sid !== callerSid) continue;
-              all.push({ at: Number(r?.t ?? 0), body, who: String(r?.w ?? ''), sid });
+              // 2026-11-29：回复关系也要参与匹配与展示，不然「他回的是谁」这条线在 recall 里断了
+              const re = r?.re && typeof r.re === 'object'
+                ? { who: String(r.re.who ?? ''), text: String(r.re.text ?? '') }
+                : undefined;
+              all.push({ at: Number(r?.t ?? 0), body, who: String(r?.w ?? ''), sid, ...(re ? { re } : {}) });
             }
           }
           all.sort((a, b) => a.t - b.t);
@@ -1930,7 +1947,7 @@ ${selfLines.join('\n')}`);
           const shortHits = [];
           for (let i = 0; i < all.length; i += 1) {
             const r = all[i];
-            if (ql !== '' && !hitText([r.body, r.who].join(' '))) continue;
+            if (ql !== '' && !hitText([r.body, r.who, r.re?.who ?? '', r.re?.text ?? ''].join(' '))) continue;
             const d = new Date(r.at);
             const hh = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
             // 2026-11-18 codex review P2：早期消息只有 HH:mm 会分不出是哪天——不是今天的带上日期
@@ -1945,7 +1962,7 @@ ${selfLines.join('\n')}`);
             shortHits.push({
               at: r.at,
               body: r.body,
-              line: `- [${stamp}·短期${tag}${sidTag}] ${scrubFact(r.body).slice(0, 80)}${r.who ? ` —— ${scrubFact(r.who)}` : ''}`,
+              line: `- [${stamp}·短期${tag}${sidTag}] ${Array.from(scrubFact(r.body)).slice(0, 80).join('')}${r.who ? ` —— ${scrubFact(r.who)}` : ''}${r.re && (r.re.who || r.re.text) ? `（回${scrubReplyAuthor(r.re.who) || '作者未知'}${r.re.text ? `：「${Array.from(scrubFact(r.re.text)).slice(0, 40).join('')}」` : ''}）` : ''}`,
             });
           }
           shortHits.sort((a, b) => b.at - a.at);
@@ -2070,7 +2087,11 @@ ${selfLines.join('\n')}`);
                     continue;
                   }
                   if (!String(r?.x ?? '').trim()) continue;
-                  said.push({ at: Number(r?.t ?? 0), text: String(r.x) });
+                  // 2026-11-29 review P2：按人回想的第二条分支也要带「回谁」，否则这条线又断
+                  const re2 = r?.re && typeof r.re === 'object'
+                    ? { who: String(r.re.who ?? ''), text: String(r.re.text ?? '') }
+                    : undefined;
+                  said.push({ at: Number(r?.t ?? 0), text: String(r.x), ...(re2 ? { re: re2 } : {}) });
                 }
               }
               said.sort((a, b) => b.at - a.at);
@@ -2083,7 +2104,10 @@ ${selfLines.join('\n')}`);
                 const hh = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
                 // 不是今天的带上日期，别让几天前的话看起来像刚说的
                 const stamp = d.toDateString() === todayStr ? hh : `${d.getMonth() + 1}/${d.getDate()} ${hh}`;
-                out.push(`- [${stamp}·他说过] ${person?.name ?? ''}：${scrubFact(x.text).slice(0, 100)}`);
+                const reply2 = x.re && (x.re.who || x.re.text)
+                  ? `（回${scrubReplyAuthor(x.re.who) || '作者未知'}${x.re.text ? `：「${Array.from(scrubFact(x.re.text)).slice(0, 40).join('')}」` : ''}）`
+                  : '';
+                out.push(`- [${stamp}·他说过] ${person?.name ?? ''}${reply2}：${Array.from(scrubFact(x.text)).slice(0, 100).join('')}`);
               }
             }
           } catch { /* 短期读不到就算了，不影响主流程 */ }
