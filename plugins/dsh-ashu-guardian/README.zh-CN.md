@@ -11,7 +11,7 @@
 - 在允许重新拉起之前，运行可选的 API 同步脚本。
 - 让定时巡检独立于 API 同步：同步缺失或失败不会关闭看护。
 - 限制巡检间隔、应用 15 秒拉起冷却，并在 `pgrep` 自身失败时避免重复拉起。
-- 插件卸载时默认保留对端；`killOnDispose` 只终止直接启动器子进程。
+- 插件卸载时默认保留对端。打开 `stopOnDispose` 会以「启动脚本 --stop」停掉对端，宿主正常关闭时对端跟着停；`killOnDispose` 是旧开关，只终止直接启动器子进程（daemon 化的对端早已脱离）。
 
 ## 设计思路
 
@@ -33,7 +33,8 @@
 | `intervalMs` | `60000` | 毫秒级巡检间隔，限制在 15,000–3,600,000。 |
 | `adopt` | `true` | 对端不存在时拉起；`script` 为空时强制关闭。 |
 | `syncScript` | `''` | 每轮巡检尝试运行的 Node 同步脚本，其结果只约束是否拉起；空值表示未配置同步。 |
-| `killOnDispose` | `false` | 插件卸载时向直接启动器子进程发送 `SIGTERM`。 |
+| `killOnDispose` | `false` | 旧开关：卸载时向直接启动器子进程发 `SIGTERM`。daemon 化的对端已脱离，基本杀不到。 |
+| `stopOnDispose` | `false` | 卸载时跑「启动脚本 --stop」，宿主停则对端停。只对正常关闭生效；硬杀由服务 cgroup 兜住。 |
 | `allowStale` | `false` | 配置了同步但同步失败时，是否仍允许拉起。 |
 
 `KOI_HOME` 与 `KOI_WORKDIR` 提供上述默认值。当前进程匹配模式中的 profile 名固定为 `koi`。
@@ -57,7 +58,7 @@ node -e "import('./plugins/dsh-ashu-guardian/lib/index.js').then(m => console.lo
 
 ## 说明与限制
 
-- 本包没有自动化测试套件。
+- 测试：`test-stop-on-dispose.mjs` 覆盖卸载停对端的三条路径（默认不跑 / 打开后跑 / 脚本缺失不抛）。
 - 看护依赖宿主进程表；`pgrep` 不存在或报错时会跳过该轮。
 - 进程匹配模式固定，针对 `koi` profile。
 - `killOnDispose` 只作用于启动器子进程；正确 daemon 化的对端应比启动器活得更久。

@@ -11,7 +11,7 @@ The host-side process guardian that can launch the peer agent, inspect it on a t
 - Runs an optional API synchronization script before allowing a relaunch.
 - Keeps periodic health inspection independent from API synchronization, so a missing or failed sync does not disable monitoring.
 - Clamps the inspection interval, applies a 15-second launch cooldown, and avoids duplicate launches when `pgrep` itself fails.
-- Preserves the peer on plugin disposal by default; `killOnDispose` can terminate only the launcher child.
+- Preserves the peer on plugin disposal by default. `stopOnDispose` runs the start script with `--stop` so a normal host shutdown also stops the peer; `killOnDispose` is the legacy switch and can only terminate the launcher child (a daemonized peer has already detached).
 
 ## Design rationale
 
@@ -33,7 +33,8 @@ Direct systemd supervision was rejected after the peer's `spill-local` failed wi
 | `intervalMs` | `60000` | Health-check interval in milliseconds, clamped to 15,000–3,600,000. |
 | `adopt` | `true` | Launch the peer when it is absent; forced off when `script` is empty. |
 | `syncScript` | `''` | Node script attempted on each inspection; its result gates launch. Empty means synchronization is not configured. |
-| `killOnDispose` | `false` | Send `SIGTERM` to the direct launcher child when the plugin is disposed. |
+| `killOnDispose` | `false` | Legacy: send `SIGTERM` to the direct launcher child on disposal. A `--daemon` peer has already detached, so this rarely stops it. |
+| `stopOnDispose` | `false` | Run `script --stop` when the plugin is disposed, so stopping the host also stops the peer. Only affects graceful shutdown; hard kills are covered by the service cgroup. |
 | `allowStale` | `false` | Permit launch after a configured synchronization failure. |
 
 `KOI_HOME` and `KOI_WORKDIR` supply the defaults above. The peer profile name in the process pattern is currently the fixed value `koi`.
@@ -57,7 +58,7 @@ Expected: both commands exit 0, and the second prints `ashu-guardian function`.
 
 ## Notes / Limitations
 
-- This package has no automated test suite.
+- Tests: `test-stop-on-dispose.mjs` covers the three dispose paths (default no-op, stop when enabled, missing script does not throw).
 - It relies on the host process table; if `pgrep` is unavailable or errors, it skips that round.
 - The process pattern is fixed and targets the `koi` profile.
 - `killOnDispose` targets only the launcher child. A properly daemonized peer is expected to outlive the launcher.

@@ -12,7 +12,9 @@
  * 行为：
  * - 首次启动：找已在跑的 koi；没有就用 script 拉起（setsid + 日志追加）
  * - 之后每 intervalMs 检查一次（读取日志最后修改时间 + 进程表）
- * - 插件卸载（dsh 关闭）时：默认保留koi继续跑，可用 killOnDispose 改
+ * - 插件卸载（dsh 关闭）时：默认保留koi继续跑；
+ *   `stopOnDispose` 打开则跑一次 `script --stop`（2026-11-29 主人要「停我=停她」）；
+ *   `killOnDispose` 是旧开关，只杀直接子进程（daemon 已 setsid，实际杀不到她）
  */
 import { spawn, execFile, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -112,6 +114,14 @@ export function apply(ctx, config = {}) {
       return Number.isFinite(v) ? Math.min(Math.max(v, 15000), 3600000) : 60000;
     })(),
     killOnDispose: config.killOnDispose === true,
+    /**
+     * 2026-11-29 主人定：**停我 = 停她**。
+     *
+     * 现状靠 cgroup 其实已经成立（她是我拉起的，cgroup 挂在 dsh-web.service 下，
+     * systemd stop 会连她一起清），但那是隐式的：换成人工从终端起她就兜不住。
+     * 打开这个开关后，插件正常卸载时显式跑 `script --stop`，因果写在代码里。
+     */
+    stopOnDispose: config.stopOnDispose === true,
     // 默认不允许用旧 API 配置拉起；部署方明确接受陈旧配置时才设 true。
     allowStale: config.allowStale === true,
   };
@@ -271,9 +281,31 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => () => {
     if (timer) clearInterval(timer);
     timer = null;
+    /**
+     * 停我 = 停她（2026-11-29）：正常关闭时显式停掉对端。
+     * 用脚本自己的 `--stop`（它认得自己的 profile pattern），
+     * 不用 pkill 硬写，免得换 profile 名就失效。
+     */
+    if (cfg.stopOnDispose && String(cfg.script ?? '').trim() !== '') {
+      try {
+        const r = spawnSync('/bin/bash', [cfg.script, '--stop'], {
+          encoding: 'utf8',
+          timeout: 20000,
+          cwd: cfg.cwd || undefined,
+          env: envForKoi(),
+        });
+        // spawnSync 超时/起不来不会抛，只把原因放在 error/signal 里；只看 status 会把 null 当正常
+        const fail = r.error?.message ?? (r.signal ? `被信号 ${r.signal} 终止` : '');
+        const tail = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().split('\n').filter((l) => l !== '').pop() ?? '';
+        log(`关闭时停掉对端（stopOnDispose）：${tail || fail || `脚本退出码 ${r.status}`}${tail && fail ? `（${fail}）` : ''}`);
+      } catch (err) {
+        log(`关闭时停对端失败（忽略）：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     // 2026-11-12：spawn 用的是 detached:false，它**没有自己的进程组**，
     // `process.kill(-pid)` 打的是「pid 这个组」——组不存在时抛错，或者更糟，
     // 误伤同组别的进程。这里只杀直接子进程（启动脚本本身）。
+    // 注意：--daemon 会 setsid，这个开关实际杀不到跑起来的对端（2026-11-29 查证）。
     if (cfg.killOnDispose && child?.pid) {
       try {
         process.kill(child.pid, 'SIGTERM');

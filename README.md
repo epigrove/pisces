@@ -52,7 +52,7 @@ Below a weight of 0.1, a memory is no longer injected proactively. It stays in t
 
 ## Plugin set
 
-The repository contains 16 plugin packages. Every package ships both an English `README.md` and a Chinese `README.zh-CN.md`; 15 have at least one test, and there are 31 `test-*.mjs` files in total.
+The repository contains 16 plugin packages. Every package ships both an English `README.md` and a Chinese `README.zh-CN.md`; every package has at least one test, and there are 35 `test-*.mjs` files in total.
 
 | Package | Purpose | Has tests |
 | --- | --- | :--- |

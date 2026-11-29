@@ -52,7 +52,7 @@ Pisces 在同一套 Cordis 插件系统上运行两个角色不同的 agent：�
 
 ## 插件集
 
-仓库包含 16 个插件包，**每个包都有中英两份 README**（`README.md` / `README.zh-CN.md`），15 个包至少有一个测试，共 31 个 `test-*.mjs` 文件。
+仓库包含 16 个插件包，**每个包都有中英两份 README**（`README.md` / `README.zh-CN.md`），16 个包都有测试，共 35 个 `test-*.mjs` 文件。
 
 | 包名 | 用途 | 有测试 |
 | --- | --- | :--- |
