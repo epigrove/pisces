@@ -19,6 +19,7 @@ Provides the agent's HMAC-aware, append-only conversation channel with the opera
 - **Read state is committed after successful delivery.** Prompt assembly may fail or be cancelled. Holding cursor and seen ids in one snapshot and committing only after a successful turn end can replay a message after failure, but that is safer than losing it.
 - **Signatures raise spoofing cost but do not isolate users.** Any same-user process can still read the key. The signature catches casual `from: ashu` spoofing and records bad or unsigned senders for review; true isolation requires separate users or socket permissions.
 - **Wake triggers are serialized and routed by source.** A watcher, operator poll, and faster owner-panel poll share one in-flight wake. Operator and owner use separate `session-chat-*` sessions so history is not mixed and replies route correctly with `to`.
+- **Tail reads are bounded and use window-relative line numbers.** `readTailSafe` reads at most `maxBytes + 1` bytes (512 KiB plus one boundary byte by default) and never scans the prefix or keeps a cross-call line-count cache. For a truncated result, `_line` is the zero-based physical line within the retained window and `startLine` is `null`; for an untruncated result, `_line` matches `readAllSafe` and `startLine` is `0`. Business logic that needs exact full-file line numbers uses `readAllSafe`.
 
 ## Configuration
 
@@ -66,7 +67,7 @@ Run from the repository root:
 for f in plugins/dsh-koi-chat/test-*.mjs; do node "$f" || exit 1; done
 ```
 
-The five test files print `✅` or `❌` per assertion and end with `N 通过 / 0 失败`. A passing run exits with status `0`.
+The six test files print `✅` or `❌` per assertion and end with `N 通过 / 0 失败`; `test-tail-read.mjs` also checks first-read byte bounds and prints a 5 MiB full-read versus tail-read timing sample. A passing run exits with status `0`.
 
 ## Notes / Limitations
 

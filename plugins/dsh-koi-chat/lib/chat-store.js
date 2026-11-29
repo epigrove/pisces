@@ -27,13 +27,50 @@
  *
  * 游标和 seen 集合各自管，不进这个模块。
  */
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+  appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync,
+} from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
+
+const DEFAULT_TAIL_BYTES = 512 * 1024;
 
 /** 一条消息的稳定去重键：按原始行 curl 的 sha1 前 16 位 */
 export function idOf(line) {
   return createHash('sha1').update(line).digest('hex').slice(0, 16);
+}
+
+function parseJsonLines(raw, startLine = 0) {
+  const messages = [];
+  let badLines = 0;
+  // 行号按原始文本中的物理行计算；空行也占一个行号。
+  raw.split('\n').forEach((line, i) => {
+    if (line.trim() === '') return;
+    try {
+      const o = JSON.parse(line);
+      if (o === null || typeof o !== 'object') return;
+      o._id = idOf(line);
+      o._line = startLine + i;
+      messages.push(o);
+    } catch {
+      // 单行坏了跳过——一行坏了不该让整份文件读不出来
+      badLines += 1;
+    }
+  });
+  return { messages, badLines };
+}
+
+/** 从指定偏移读至多 length 字节，返回实际读到的数据。 */
+function readAt(fd, position, length, bytes) {
+  const buffer = Buffer.allocUnsafe(length);
+  let got = 0;
+  while (got < length) {
+    const n = readSync(fd, buffer, got, length - got, position + got);
+    if (n === 0) break;
+    got += n;
+    bytes.total += n;
+  }
+  return buffer.subarray(0, got);
 }
 
 /**
@@ -59,25 +96,10 @@ export function readAllSafe(chatFile) {
       if (err?.code === 'ENOENT') return { messages: [], readable: true, error: '', badLines: 0 };
       throw err;
     }
-    const out = [];
-    let badLines = 0;
-    // 2026-11-08 codex review P3：**行号要按真实行算**。
-    // 原来空行 `continue` 跳过了 lineNo++，所以有连续空行时后面的行号全错位。
-    // 改用 split 的下标（0-based，和 readAll 的调用方约定一致）。
-    raw.split('\n').forEach((line, i) => {
-      if (line.trim() === '') return;
-      try {
-        const o = JSON.parse(line);
-        if (o === null || typeof o !== 'object') return;
-        o._id = idOf(line);
-        o._line = i;
-        out.push(o);
-      } catch {
-        // 单行坏了跳过——一行坏了不该让整份文件读不出来
-        badLines += 1;
-      }
-    });
-    return { messages: out, readable: true, error: '', badLines };
+    // 2026-11-08 codex review P3：行号必须按真实物理行算，空行也占行号。
+    // split 下标是 0-based，和 readAll 的调用方约定一致。
+    const parsed = parseJsonLines(raw);
+    return { messages: parsed.messages, readable: true, error: '', badLines: parsed.badLines };
   } catch (err) {
     return {
       messages: [],
@@ -85,6 +107,93 @@ export function readAllSafe(chatFile) {
       error: err instanceof Error ? err.message : String(err),
       badLines: 0,
     };
+  }
+}
+
+/**
+ * 只解析文件尾部窗口，适合状态面板轮询。
+ *
+ * 截断时无条件丢弃起点处的半行；如果文件在窗口里完全没有换行，则这条超长
+ * 半行也无法完整解析，返回空消息。文件末尾没有换行时仍沿用 readAllSafe：
+ * 完整 JSON 正常读取，不完整的坏行只计 badLines，不抛错。
+ *
+ * 为保持有界同步 I/O，本函数从不扫描尾窗前缀。未截断时 `_line` 与
+ * `readAllSafe` 一致；截断时 `_line` 是保留窗口内的 0-based 物理行号，
+ * `startLine` 为 null，因为不读取全文就无法廉价地取得全文行偏移。
+ * `bytesRead` 是本次实际从磁盘读取的字节数，用于性能观测。
+ *
+ * @param {string} chatFile
+ * @param {{maxBytes?: number}} [options]
+ * @returns {{
+ *   messages:Array<object>,
+ *   readable:boolean,
+ *   error:string,
+ *   badLines:number,
+ *   truncated:boolean,
+ *   startLine:number|null,
+ *   bytesRead:number
+ * }}
+ */
+export function readTailSafe(chatFile, { maxBytes = DEFAULT_TAIL_BYTES } = {}) {
+  const requested = Number(maxBytes);
+  const cap = Number.isFinite(requested) && requested > 0
+    ? Math.max(1, Math.floor(requested))
+    : DEFAULT_TAIL_BYTES;
+  const bytes = { total: 0 };
+  let fd;
+  try {
+    try {
+      fd = openSync(chatFile, 'r');
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        return {
+          messages: [], readable: true, error: '', badLines: 0,
+          truncated: false, startLine: 0, bytesRead: 0,
+        };
+      }
+      throw err;
+    }
+
+    const stat = fstatSync(fd, { bigint: true });
+    const size = Number(stat.size);
+    const truncated = size > cap;
+    const startOffset = truncated ? size - cap : 0;
+    const tail = readAt(fd, startOffset, size - startOffset, bytes);
+    const previous = truncated && startOffset > 0
+      ? readAt(fd, startOffset - 1, 1, bytes)
+      : Buffer.alloc(0);
+    const startsAtLineBoundary = previous.length === 1 && previous[0] === 10;
+
+    const startLine = truncated ? null : 0;
+    let body = tail;
+    if (truncated && !startsAtLineBoundary) {
+      const firstNewline = tail.indexOf(10);
+      body = firstNewline < 0 ? Buffer.alloc(0) : tail.subarray(firstNewline + 1);
+    }
+    const parsed = parseJsonLines(body.toString('utf8'), startLine ?? 0);
+    return {
+      messages: parsed.messages,
+      readable: true,
+      error: '',
+      badLines: parsed.badLines,
+      truncated,
+      startLine,
+      bytesRead: bytes.total,
+    };
+  } catch (err) {
+    return {
+      messages: [],
+      readable: false,
+      error: err instanceof Error ? err.message : String(err),
+      badLines: 0,
+      truncated: false,
+      startLine: 0,
+      bytesRead: bytes.total,
+    };
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* fd 已经不可用 */ }
+    }
   }
 }
 

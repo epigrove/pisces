@@ -20,7 +20,7 @@ import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { loadKey, sign } from 'dsh-koi-chat/lib/sign.js';
-import { append, readAllSafe } from 'dsh-koi-chat/lib/chat-store.js';
+import { append, readTailSafe } from 'dsh-koi-chat/lib/chat-store.js';
 
 export const name = 'ashu-chat';
 export const inject = ['webServer'];
@@ -101,9 +101,9 @@ export function apply(ctx, config = {}) {
     catch (e) { log(`读 ${file} 失败：${String(e)}`); return fallback; }
   }
 
-  /** chat.jsonl 全量读成数组；坏行跳过，但必须计数并在响应里标出来。 */
+  /** 只读最近一段 chat.jsonl；坏行跳过，但必须计数并在响应里标出来。 */
   function readMessages() {
-    const report = readAllSafe(CHAT);
+    const report = readTailSafe(CHAT);
     if (!report.readable) {
       log(`读 chat.jsonl 失败：${report.error}`);
       return { messages: [], badLines: report.badLines, readError: report.error };
