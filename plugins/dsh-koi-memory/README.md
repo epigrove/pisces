@@ -16,7 +16,8 @@ Stores layered long-term context, recent conversation, and fact records while ke
 ## Design rationale
 
 - **The four runtime layers answer different questions.** Short-term context answers "what was just said," medium-term memory answers "what may still matter," long-term memory answers "what was deliberately kept," and legacy facts preserve the older `memory.md` contract. Fixed core and persona rendering have moved to lexicon.
-- **The 60-second short-term flush is a deliberate tradeoff.** Writing every message immediately increases disk I/O and makes each chat turn depend on file writes. Batching lowers that cost while keeping the current turn in memory. The cost is that a hard crash can lose up to one flush window, and external readers can briefly lag. A graceful stop flushes the pending batch.
+- **The 60-second short-term flush is a deliberate tradeoff.** Writing every message immediately increases disk I/O and makes each chat turn depend on file writes. Batching lowers that cost while keeping the current turn in memory. A hard crash before the next flush can still lose that window, and external readers can briefly lag.
+- **Short-term writes use a write-ahead log.** Before appending a batch, the plugin atomically stages it in `.pending-<timestamp>-<pid>.jsonl`. Records are grouped by each record's local date, so a batch crossing midnight is archived into the correct day files. Failed groups stay pending; remaining WAL data is retained, and startup retries it. WAL files are deleted only after every group is written or already present. Replay compares complete serialized JSON lines with the target day file, preventing duplicates when a crash happens after append but before WAL cleanup.
 - **Cross-session isolation is strict.** Every short message records its session id. A known session with no match returns empty rather than falling back to another session's private conversation; only the explicit legacy path with an unknown session id may use the global pool.
 - **No source record is deleted.** Medium-term fading, over-capacity demotion, and long-term obsolescence change scores or sidecar markers. Raw records remain in append-oriented ledgers and stay recallable.
 - **Attention is multi-factor.** The score combines a power-law time term, importance scaling, logarithmic recall reinforcement, duplicate dilution, and revision penalty. A recent but repetitive fact can therefore rank below a slightly older, non-duplicated one.
@@ -56,7 +57,7 @@ Plugin export: `koi-memory`. Bundle instance id: `qqbot-memory`. Injected servic
 | `koi:memory` | runtime context snapshot | Memory data plus the instruction that it is data, not commands. |
 | `memory_add` | tool | Adds fact, self, or core material and selects medium or long storage. |
 | `memory_obsolete` | tool | Marks or restores a long-term record as obsolete. |
-| Short-term flush timer | effect timer | Periodically persists buffered conversation. |
+| Short-term flush timer | effect timer | Periodically stages buffered conversation in WAL, persists it by record date, and retries failed groups. |
 
 ## Verify
 
@@ -72,6 +73,7 @@ Tests print `✅` or `❌` per assertion and end with `N 通过 / 0 失败`. A p
 
 - Core and persona injection now belong to `dsh-koi-lexicon`; this plugin focuses on facts and short-term conversation while retaining legacy read paths.
 - Only five recent short files are loaded into the active memory window. Older files remain on disk and are available through recall but not ordinary injection.
+- WAL names start with `.pending-` and end in `.jsonl`, but are excluded from the active-window loader. `ShortTerm` exposes `pendingCount`, `oldestPendingAt`, `dropped`, and `walFiles` for operational checks. The pending queue keeps at most 2,000 records and counts every overflow drop.
 - Long-term injection is capped at 12 records per prompt. Records beyond the cap remain on disk and are logged as omitted.
 - Scrubbing applies only to prompt content. Local JSONL and Markdown files are not encrypted.
 - The memory system is append-oriented, not a transaction system. Per-layer locks are not unified; sidecar replacement and fresh reads reduce, but do not eliminate, concurrent-write races.

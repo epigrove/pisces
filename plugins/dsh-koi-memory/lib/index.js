@@ -28,6 +28,8 @@ import {
   appendFileSync,
   readdirSync,
   statSync,
+  renameSync,
+  unlinkSync,
 } from 'node:fs';
 import { MemoryLayer } from './layers.js';
 // 2026-11-12：数学从 koi-decay 来，不再跨包伸手进 lexicon 的内部文件。
@@ -38,14 +40,17 @@ import { updateLexiconStateAtomic } from 'dsh-koi-lexicon';
 // 2026-11-18 codex review P3：窗口大小是**共享契约**（lexicon 的 recall 也按它推导
 // 「已退出注入」），不能在 memory 里另写一个 300。
 import { SHORT_MAX_ITEMS } from 'dsh-koi-decay';
-import { dirname, join } from 'node:path';
-import { createHash } from 'node:crypto';
+import { basename, dirname, join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 
 export const name = 'koi-memory';
 export const inject = ['tools'];
 
 const DAY_MS = 86400000;
 const MIN_MS = 60000;
+const PENDING_MAX = 2000;
+const PENDING_FILE_RE = /^\.pending-.+\.jsonl$/;
+const RAW_LINE = Symbol('shortRawLine');
 const SECTION_NAME = 'koi:memory'; // 本插件唯一负责的注入段；别的插件不许再写记忆类段落
 const LINE_RE = /^-\s*\[(\d{4}-\d{2}-\d{2})\]\s*(.+)$/;
 /** 行尾修订标记：`（改 ←旧说法）`，读取时剥掉，不当正文 */
@@ -379,6 +384,8 @@ const silent = {
   badLine: 0,   // JSONL 坏行跳过
   truncate: 0,  // 长记忆被 maxLineChars 截断
   flush: 0,     // 短期缓冲写盘失败
+  wal: 0,       // 短期持久暂存写失败
+  drop: 0,      // 短期积压超过上限后丢弃
   noise: 0,     // 被噪声过滤器拦下的条目（这个不是错，但值得知道）
 };
 /** 记一次静默失败；kind 是 silent 里的键 */
@@ -747,30 +754,160 @@ class Profile {
 // ─────────────────────────── 短期缓冲 ───────────────────────────
 
 export class ShortTerm {
-  constructor({ dir, maxItems = SHORT_MAX_ITEMS, flushMs = 60000, keepFiles = 5 }) {
+  constructor({
+    dir,
+    maxItems = SHORT_MAX_ITEMS,
+    flushMs = 60000,
+    keepFiles = 5,
+    appendFile = appendFileSync,
+    writeFile = writeFileSync,
+  }) {
     this.dir = dir;
     this.maxItems = maxItems;
     this.flushMs = flushMs;
     this.keepFiles = keepFiles;
     this.items = [];
     this.pending = [];
+    this.dropped = 0;
+    this.appendFile = appendFile;
+    this.writeFile = writeFile;
+    this.lastWalError = '';
+    this.walPath = null;
+    this.walOrigins = new Set();
     this.lastBySession = new Map();
     this.lastAny = null;
     this.seq = 0;
     this.timer = null;
+    // 启动顺序：先把 WAL 成功重放进日文件，再按日文件构建活跃窗口。
+    // 这样重启时不会出现“消息已经落盘，但 latest() 要等下一次重启才看得到”。
+    this.replayPendingWals();
     this.load();
+  }
+
+  get pendingCount() {
+    return this.pending.length;
+  }
+
+  /** 最早一条待落盘记录的时间；没有积压时为 0。 */
+  get oldestPendingAt() {
+    let oldest = 0;
+    for (const item of this.pending) {
+      const t = Number(item?.t);
+      if (!Number.isFinite(t) || t <= 0) continue;
+      if (oldest === 0 || t < oldest) oldest = t;
+    }
+    return oldest;
+  }
+
+  /** 当前目录里的 WAL 文件名；不把临时原子替换文件算进去。 */
+  get walFiles() {
+    try {
+      return readdirSync(this.dir).filter((name) => PENDING_FILE_RE.test(name)).sort();
+    } catch {
+      return [];
+    }
   }
 
   file(now = Date.now()) {
     return join(this.dir, `${dayName(now)}.jsonl`);
   }
 
+  lineOf(item) {
+    // `muted` 不落盘：它是按当前窗口推导出来的状态，不应当成历史事实。
+    // 无 id 的旧 WAL 重放必须保留原始整行，未知字段和原顺序都不能丢。
+    if (typeof item[RAW_LINE] === 'string') return item[RAW_LINE];
+    const o = {};
+    if (typeof item.id === 'string' && item.id !== '') o.id = item.id;
+    Object.assign(o, {
+      sid: item.sid ?? '',
+      t: item.t,
+      w: item.w,
+      o: item.oid ?? '',
+      x: item.x,
+      r: item.r,
+      h: item.hits,
+    });
+    return JSON.stringify(o);
+  }
+
+  /** 新行按 id 去重；旧行没有 id 时保持原先的整行字符串去重。 */
+  lineDedupeKey(line) {
+    try {
+      const o = JSON.parse(line);
+      if (typeof o?.id === 'string' && o.id !== '') return `id:${o.id}`;
+    } catch {
+      // 坏行在这里不报错；正式读取时由 itemFromLine 计数并跳过。
+    }
+    return `line:${line}`;
+  }
+
+  itemDedupeKey(item, line = this.lineOf(item)) {
+    if (typeof item?.id === 'string' && item.id !== '') return `id:${item.id}`;
+    if (typeof item?.[RAW_LINE] === 'string') return `line:${item[RAW_LINE]}`;
+    return `line:${line}`;
+  }
+
+  itemFromLine(line) {
+    const o = JSON.parse(line);
+    if (typeof o?.t !== 'number' || typeof o?.x !== 'string') return null;
+    const item = {
+      sid: typeof o.sid === 'string' ? o.sid : '',
+      t: o.t,
+      w: String(o.w ?? '群友'),
+      oid: typeof o.o === 'string' ? o.o : '',
+      x: o.x,
+      r: o.r === 'b' ? 'b' : 'u',
+      hits: Number(o.h ?? 0),
+      dup: 0,
+      seq: this.seq++,
+      grams: gramsOf(o.x),
+    };
+    if (typeof o.id === 'string' && o.id !== '') item.id = o.id;
+    else Object.defineProperty(item, RAW_LINE, { value: line });
+    return item;
+  }
+
+  /** 把 WAL 读回 pending，再走正常分组落盘；成功后由 flush 清理暂存。 */
+  replayPendingWals() {
+    const names = this.walFiles;
+    if (names.length === 0) return;
+
+    const seen = new Set(this.pending.map((item) => this.itemDedupeKey(item)));
+    for (const name of names) {
+      let text = '';
+      try {
+        text = readFileSync(join(this.dir, name), 'utf8');
+      } catch (err) {
+        bump('load', `short wal ${name}: ${err?.message}`);
+        continue;
+      }
+      this.walOrigins.add(name);
+      for (const line of text.split(/\r?\n/)) {
+        if (line.trim() === '') continue;
+        const key = this.lineDedupeKey(line);
+        if (seen.has(key)) continue;
+        try {
+          const item = this.itemFromLine(line);
+          if (item === null) continue;
+          seen.add(key);
+          this.pending.push(item);
+        } catch (err) {
+          bump('badLine', `short wal ${name}: ${err?.message}`);
+        }
+      }
+    }
+    this._enforcePendingLimit();
+    this.flush();
+  }
+
   /** 只加载最近几个文件：文件不删，但内存窗口有限 */
   load() {
     try {
       mkdirSync(this.dir, { recursive: true });
+      const loaded = [];
       const names = readdirSync(this.dir)
-        .filter((n) => n.endsWith('.jsonl'))
+        // `.pending-*.jsonl` 是尚未落盘的 WAL；它只走 pending 重放，不能混进日常窗口。
+        .filter((n) => n.endsWith('.jsonl') && !PENDING_FILE_RE.test(n))
         .sort()
         .slice(-this.keepFiles);
       for (const name of names) {
@@ -783,28 +920,16 @@ export class ShortTerm {
         for (const line of text.split('\n')) {
           if (line.trim() === '') continue;
           try {
-            const o = JSON.parse(line);
-            if (typeof o?.t !== 'number' || typeof o?.x !== 'string') continue;
-            this.items.push({
-              sid: typeof o.sid === 'string' ? o.sid : '',
-              t: o.t,
-              w: String(o.w ?? '群友'),
-              oid: typeof o.o === 'string' ? o.o : '',
-              x: o.x,
-              r: o.r === 'b' ? 'b' : 'u',
-              hits: Number(o.h ?? 0),
-              dup: 0,
-              seq: this.seq++,
-            });
+            const item = this.itemFromLine(line);
+            if (item !== null) loaded.push(item);
           } catch (err) {
             bump('badLine', err?.message);
           }
         }
       }
-      this.items.sort((a, b) => a.t - b.t);
-      // 活跃窗口严格裁剪；磁盘 JSONL 仍是完整历史，recall 照常读取。
-      if (this.items.length > this.maxItems) this.items.splice(0, this.items.length - this.maxItems);
-      this.calcDup(0);
+      // 启动重放成功时会先把记录合并进活跃窗口，随后 load 可能再次读到同一日文件；
+      // 统一走带去重的合并路径，避免活跃窗口重复。
+      this._mergeIntoActive(loaded);
     } catch (err) {
       bump('load', `short: ${err?.message}`);
     }
@@ -827,37 +952,220 @@ export class ShortTerm {
     }
   }
 
+  /** 按 id（旧行按原始行）把已落盘记录并入活跃窗口，再统一排序、裁剪和重算 dup。 */
+  _mergeIntoActive(batch) {
+    if (batch.length === 0) return;
+    const seen = new Set(this.items.map((item) => this.itemDedupeKey(item)));
+    for (const item of batch) {
+      const key = this.itemDedupeKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      this.items.push(item);
+    }
+    this.items.sort((a, b) => a.t - b.t);
+    // 活跃窗口严格裁剪；磁盘 JSONL 仍是完整历史，recall 照常读取。
+    if (this.items.length > this.maxItems) this.items.splice(0, this.items.length - this.maxItems);
+    this.calcDup(0);
+  }
+
+  _oldestAt(items) {
+    let oldest = 0;
+    for (const item of items) {
+      const t = Number(item?.t);
+      if (!Number.isFinite(t) || t <= 0) continue;
+      if (oldest === 0 || t < oldest) oldest = t;
+    }
+    return oldest;
+  }
+
   push(msg) {
-    const item = { ...msg, hits: 0, dup: 0, seq: this.seq++, grams: gramsOf(msg.x) };
+    const seq = this.seq++;
+    const item = {
+      ...msg,
+      id: createHash('sha1').update(
+        `${process.pid}|${seq}|${randomUUID()}|${msg.sid ?? ''}|${msg.t}|${msg.w}|${msg.x}|${msg.r}|${msg.oid ?? ''}`,
+      ).digest('hex').slice(0, 16),
+      hits: 0,
+      dup: 0,
+      seq,
+      grams: gramsOf(msg.x),
+    };
     this.items.push(item);
     // 活跃窗口严格裁剪；item 仍由 pending 写入磁盘，不丢历史。
     if (this.items.length > this.maxItems) this.items.splice(0, this.items.length - this.maxItems);
     this.calcDup(this.items.length - 1);
     this.pending.push(item);
+    if (this._enforcePendingLimit() && this.walPath !== null && this._persistPending()) {
+      this._removeWalFiles(this.walPath);
+    }
     return item;
   }
 
-  flush() {
-    if (this.pending.length === 0) return;
-    const batch = this.pending;
-    this.pending = [];
+  /** 超过上限时丢最老记录；丢弃必须计数并留下日志。 */
+  _enforcePendingLimit() {
+    const excess = this.pending.length - PENDING_MAX;
+    if (excess <= 0) return false;
+    const droppedItems = this.pending.splice(0, excess);
+    this.dropped += droppedItems.length;
+    const oldest = droppedItems.reduce((min, item) => {
+      const t = Number(item?.t);
+      if (!Number.isFinite(t) || t <= 0) return min;
+      return min === 0 || t < min ? t : min;
+    }, 0);
+    const detail = `短期积压超过 ${PENDING_MAX} 条，丢弃最老 ${droppedItems.length} 条（累计 ${this.dropped}，最老时间 ${oldest || 0}）`;
+    console.warn(`[koi-memory] ${detail}`);
+    bump('drop', detail);
+    return true;
+  }
+
+  _nextWalPath() {
+    if (this.walPath !== null) return this.walPath;
+    let stamp = Date.now();
+    let name = `.pending-${stamp}-${process.pid}.jsonl`;
+    while (existsSync(join(this.dir, name))) {
+      stamp += 1;
+      name = `.pending-${stamp}-${process.pid}.jsonl`;
+    }
+    this.walPath = join(this.dir, name);
+    return this.walPath;
+  }
+
+  /** WAL 先写临时文件再 rename；写不完整时旧 WAL 仍然可用。 */
+  _persistPending() {
+    let temp = '';
+    this.lastWalError = '';
     try {
       mkdirSync(this.dir, { recursive: true });
-      const lines = batch
-        // 2026-11-18 codex review P2：`muted` 不落盘——它在绝大多数情况下是**推导出来的**
-        // （超出窗口的最老那批），落一个可能对不上的标志反而误导。
-        // recall 那边按同一个窗口常量推导（decay 的 SHORT_MAX_ITEMS）。
-        .map((m) => JSON.stringify({ sid: m.sid ?? '', t: m.t, w: m.w, o: m.oid ?? '', x: m.x, r: m.r, h: m.hits }))
-        .join('\n');
-      appendFileSync(this.file(), `${lines}\n`, 'utf8');
+      const wal = this._nextWalPath();
+      temp = `${wal}.tmp-${process.pid}-${this.seq++}`;
+      const lines = this.pending.map((item) => this.lineOf(item));
+      this.writeFile(temp, lines.length === 0 ? '' : `${lines.join('\n')}\n`, 'utf8');
+      renameSync(temp, wal);
+      return true;
     } catch (err) {
-      // 这里失败 = 这一批对话没落盘。只留最近 200 条是兜底，但必须让人知道
-      bump('flush', `${batch.length} 条未落盘: ${err?.message}`);
-      // 2026-11-08 修（codex 审计）：原来只留最后 200 条，超过的直接丢。
-      // 现在整批留着下次重试；只有积压到 2000 条以上才丢最老的（防内存爆）。
-      const retry = [...batch, ...this.pending];
-      this.pending = retry.length > 2000 ? retry.slice(-2000) : retry;
+      this.lastWalError = String(err?.message ?? err);
+      bump('wal', `${this.pending.length} 条短期暂存失败: ${err?.message}`);
+      if (temp !== '') {
+        try {
+          unlinkSync(temp);
+        } catch {
+          // 临时文件写失败时通常也不存在；清理失败不能掩盖原始错误。
+        }
+      }
+      return false;
     }
+  }
+
+  _removeWalFiles(keep = '') {
+    const targets = new Set(this.walOrigins);
+    if (this.walPath !== null) targets.add(basename(this.walPath));
+    for (const name of targets) {
+      const path = join(this.dir, name);
+      if (path === keep) continue;
+      try {
+        unlinkSync(path);
+        this.walOrigins.delete(name);
+      } catch (err) {
+        if (!existsSync(path)) {
+          this.walOrigins.delete(name);
+        } else {
+          bump('wal', `删除已重放暂存 ${name} 失败: ${err?.message}`);
+        }
+      }
+    }
+    if (keep === '') {
+      this.walPath = null;
+      this.walOrigins.clear();
+    }
+  }
+
+  flush() {
+    if (this.pending.length === 0) {
+      // 启动重放到的 WAL 可能是空文件；没有记录也属于“全部成功”，应清掉。
+      if (this.walOrigins.size > 0) this._removeWalFiles();
+      return true;
+    }
+    try {
+      mkdirSync(this.dir, { recursive: true });
+    } catch (err) {
+      bump('flush', `${this.pending.length} 条未落盘: ${err?.message}`);
+      return false;
+    }
+
+    // 先写 WAL，但在确认日文件结果前绝不清空 pending。
+    // 这样 WAL 失败时，进程在写日文件途中崩溃仍能靠内存 pending/后续重试保住整批。
+    const batchLength = this.pending.length;
+    const batch = this.pending.slice(0, batchLength);
+    const walPersisted = this._persistPending();
+    const byDay = new Map();
+    for (const item of batch) {
+      const day = dayName(item.t);
+      const group = byDay.get(day) ?? [];
+      group.push(item);
+      byDay.set(day, group);
+    }
+
+    const persisted = [];
+    const failed = [];
+    const dayErrors = [];
+    for (const [day, group] of byDay) {
+      const target = join(this.dir, `${day}.jsonl`);
+      try {
+        let text = '';
+        if (existsSync(target)) text = readFileSync(target, 'utf8');
+        // 新行按持久化 id 去重；没有 id 的旧行退回整行字符串比较。
+        // 同批同 id 也只保留第一条。
+        const existing = new Set(
+          text.split(/\r?\n/).filter((line) => line.trim() !== '').map((line) => this.lineDedupeKey(line)),
+        );
+        const missing = [];
+        for (const item of group) {
+          const line = this.lineOf(item);
+          const key = this.itemDedupeKey(item, line);
+          if (existing.has(key)) continue;
+          existing.add(key);
+          missing.push(line);
+        }
+        if (missing.length > 0) {
+          const prefix = text !== '' && !text.endsWith('\n') ? '\n' : '';
+          this.appendFile(target, `${prefix}${missing.join('\n')}\n`, 'utf8');
+        }
+        persisted.push(...group);
+      } catch (err) {
+        failed.push(...group);
+        dayErrors.push(`${day}: ${err?.message}`);
+        bump('flush', `${group.length} 条未落盘（${day}）: ${err?.message}`);
+      }
+    }
+
+    // 本次同步 flush 期间若有人同步 push，把这些新记录留在 pending 等下一轮。
+    const arrived = this.pending.slice(batchLength);
+    this.pending = [...failed, ...arrived];
+    this._mergeIntoActive(persisted);
+
+    if (failed.length > 0) {
+      this._enforcePendingLimit();
+      if (walPersisted) {
+        // WAL 已经包含整批；尽量缩成失败组，但重写失败时旧 WAL 仍完整保留。
+        this._persistPending();
+      } else {
+        const oldest = this._oldestAt(this.pending);
+        const detail = `短期 flush 失败，pending 保留 ${this.pending.length} 条，最老时间 ${oldest || 0}；`
+          + `WAL: ${this.lastWalError || '写入失败'}；日文件: ${dayErrors.join('; ') || '写入失败'}`;
+        console.warn(`[koi-memory] ${detail}`);
+        bump('flush', detail);
+      }
+      return false;
+    }
+    if (this.pending.length > 0) {
+      // 普通 push 不主动写 WAL；flush 期间新到的记录仍需先尝试暂存，不能假装整批已完成。
+      this._persistPending();
+      return false;
+    }
+
+    // 所有组都落盘（或目标里已有同一行）后才删 WAL。
+    this._removeWalFiles();
+    return true;
   }
 
   start() {
@@ -869,7 +1177,22 @@ export class ShortTerm {
   stop() {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
-    this.flush();
+    let flushed = false;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (this.flush()) {
+        flushed = true;
+        break;
+      }
+    }
+    if (!flushed && this.pendingCount > 0) {
+      const oldest = this.oldestPendingAt;
+      const waited = oldest > 0 ? Math.max(0, Date.now() - oldest) : 0;
+      console.warn(
+        `[koi-memory] short 停止时仍有 ${this.pendingCount} 条积压，最老等待 ${waited}ms（时间戳 ${oldest || 0}）；`
+        + `已保留暂存 ${this.walFiles.join(', ') || '（写暂存也失败）'}`,
+      );
+    }
+    return flushed;
   }
 
   /** 短期按注意力挑：相关度 + 新近衰减 + 冗余稀释 */
