@@ -21,6 +21,8 @@ Writes that mutate shared profile text require revision conflict detection. `GET
 
 Plugin entries are discovered from disk instead of hardcoded in the UI: categories come from package `dsh.pisces` metadata, ids from the package's bundle patch, and dependencies from package metadata reduced to the peer's bundle closure. This keeps the panel useful as plugins are added, while avoiding fake switches for host-only packages copied into the same directory.
 
+Plugin-switch reads and writes share one logical-line parser that preserves each line's own newline. Mixed LF/CRLF patches are matched correctly, only the target entry changes, and duplicate ids are written consistently without deleting any block.
+
 Credentials are scoped to the peer. The panel prefers the host credentials service only when the host and peer share the same DSH home; otherwise it atomically updates the peer's `.credentials.yaml`. A malformed credential file is backed up and writes are refused. The cost is that changing a plugin switch requires a peer restart, and edits are eventually reflected rather than hot-reloaded.
 
 ## Configuration
@@ -57,9 +59,10 @@ The panel also uses `DSH_HOME` when deciding whether the credentials service can
 cd <repo>
 node plugins/dsh-pisces-panel/test-regressions.mjs
 node plugins/dsh-pisces-panel/test-contract-audit.mjs
+node plugins/dsh-pisces-panel/test-crlf.mjs
 ```
 
-Expected: both commands exit 0; all 2 regression checks and all 5 contract-audit checks pass.
+Expected: all commands exit 0; the suites report 2, 5, and 13 passing checks respectively.
 
 ## Notes / Limitations
 

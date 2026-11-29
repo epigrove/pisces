@@ -21,6 +21,8 @@
 
 插件条目从磁盘发现，而不是写死在界面里：分类来自包的 `dsh.pisces` 元数据，id 来自包的 bundle patch，依赖从包元数据收窄到对端 bundle 闭包。这样新增插件无需改面板，也不会把复制到同一目录的宿主专属包误显示成对端开关。
 
+插件开关的读取与写入共用同一套逻辑行解析，并逐行保留原始换行符；混合 LF/CRLF patch 也能正确匹配，只改目标条目，重复 id 会被一致写入且不删除任何块。
+
 凭据写入只作用于对端：宿主与对端共用一个 DSH home 时优先使用宿主 credentials 服务，否则原子更新对端的 `.credentials.yaml`。凭据 YAML 损坏时先备份并拒绝写入。代价是切换插件后必须重启对端，配置不是热加载。
 
 ## 配置
@@ -57,9 +59,10 @@
 cd <repo>
 node plugins/dsh-pisces-panel/test-regressions.mjs
 node plugins/dsh-pisces-panel/test-contract-audit.mjs
+node plugins/dsh-pisces-panel/test-crlf.mjs
 ```
 
-预期：先输出 `2 通过 / 0 失败`，再输出 `5 通过 / 0 失败`；两条命令退出码均为 0。
+预期：三组测试依次输出 `2 通过 / 0 失败`、`5 通过 / 0 失败`、`13 通过 / 0 失败`，退出码均为 0。
 
 ## 说明与限制
 

@@ -31,6 +31,119 @@ function escapeRegExp(value) {
   return String(value ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * 把 patch 拆成逻辑行；每行保留自己的分隔符，混合换行文件写回时不会全量统一。
+ * 新增行使用 eol（文件里数量最多的风格；平票时取最先出现的风格）。
+ */
+export function parsePatchText(text) {
+  const source = String(text ?? '');
+  const lines = [];
+  let start = 0;
+  let crlf = 0;
+  let lf = 0;
+  let firstEol = '';
+
+  for (let i = 0; i < source.length; i += 1) {
+    if (source.charCodeAt(i) !== 10) continue;
+    const isCrlf = i > start && source.charCodeAt(i - 1) === 13;
+    const eol = isCrlf ? '\r\n' : '\n';
+    lines.push({ text: source.slice(start, isCrlf ? i - 1 : i), eol });
+    if (eol === '\r\n') crlf += 1;
+    else lf += 1;
+    firstEol ||= eol;
+    start = i + 1;
+  }
+  if (start < source.length) lines.push({ text: source.slice(start), eol: '' });
+
+  const eol = crlf > lf ? '\r\n' : lf > crlf ? '\n' : (firstEol || '\n');
+  return { lines, eol };
+}
+
+function patchBlockRanges(lines, id) {
+  const matcher = new RegExp(`^- id: ${escapeRegExp(id)}$`);
+  const ranges = [];
+  for (let start = 0; start < lines.length; start += 1) {
+    if (!matcher.test(lines[start].text)) continue;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i += 1) {
+      if (/^- /.test(lines[i].text)) { end = i; break; }
+    }
+    ranges.push({ start, end });
+  }
+  return ranges;
+}
+
+function renderPatchLines(lines) {
+  return lines.map((line) => `${line.text}${line.eol}`).join('');
+}
+
+/**
+ * DSH 按文件顺序应用 patch；同 id 的后续块会覆盖前一块显式设置的键。
+ * 因此读取采用“最后一个显式 disabled 生效”，与宿主最终配置一致。
+ */
+export function readPatchDisabled(text, id) {
+  const { lines } = parsePatchText(text);
+  let disabled = false;
+  for (const range of patchBlockRanges(lines, id)) {
+    for (let i = range.start + 1; i < range.end; i += 1) {
+      if (/^  disabled:\s*true\s*$/.test(lines[i].text)) disabled = true;
+      else if (/^  disabled:\s*false\s*$/.test(lines[i].text)) disabled = false;
+    }
+  }
+  return disabled;
+}
+
+/**
+ * 纯函数改开关。历史 CRLF bug 可能留下同 id 的多个块，所以每一块都写入同一个
+ * disabled 值而不删除块，避免丢失各块里的其它键；这样宿主无论最后采用哪一块都一致。
+ */
+export function setPatchDisabled(text, id, disabled) {
+  const source = String(text ?? '');
+  const { lines, eol } = parsePatchText(source);
+  const ranges = patchBlockRanges(lines, id);
+
+  if (ranges.length === 0) {
+    if (source === '') {
+      return renderPatchLines([
+        { text: `- id: ${id}`, eol },
+        { text: `  disabled: ${disabled}`, eol },
+      ]);
+    }
+
+    const next = lines.map((line) => ({ ...line }));
+    const last = next[next.length - 1];
+    if (last.eol === '') last.eol = eol;
+    if (last.text !== '') next.push({ text: '', eol });
+    next.push(
+      { text: `- id: ${id}`, eol },
+      { text: `  disabled: ${disabled}`, eol },
+    );
+    return renderPatchLines(next);
+  }
+
+  const replacements = new Map();
+  const insertAfter = new Map();
+  for (const range of ranges) {
+    let disabledIndex = -1;
+    for (let i = range.start + 1; i < range.end; i += 1) {
+      if (/^  disabled:/.test(lines[i].text)) { disabledIndex = i; break; }
+    }
+    if (disabledIndex >= 0) replacements.set(disabledIndex, `  disabled: ${disabled}`);
+    else insertAfter.set(range.start, { text: `  disabled: ${disabled}`, eol });
+  }
+
+  const next = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    next.push(replacements.has(i) ? { ...line, text: replacements.get(i) } : { ...line });
+    const inserted = insertAfter.get(i);
+    if (inserted === undefined) continue;
+    if (next[next.length - 1].eol === '') next[next.length - 1].eol = eol;
+    next.push(inserted);
+  }
+  return renderPatchLines(next);
+}
+
 function httpError(statusCode, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
@@ -404,7 +517,7 @@ export function apply(ctx, config = {}) {
   // 没有独立入口，关不掉也不该出现在开关里。
   //
   // 写入方式：在她的 cordis.patch.yml 里给对应 `- id:` 加 `disabled: true`。
-  // 只改这一行，不动别人的配置。
+  // 同 id 的历史重复块也统一更新，但不删块、不动其它插件配置。
   const KOI_PATCH_FILE = () => join(KOI, '.dsh-home', 'profiles', 'koi', 'cordis.patch.yml');
   const revisionOf = (text) => createHash('sha256').update(text).digest('hex');
   function readPatchText() {
@@ -513,18 +626,11 @@ export function apply(ctx, config = {}) {
 
   /** 读 patch，判断某个 id 是不是 disabled。 */
   function readDisabled(text, id) {
-    const lines = text.split('\n');
-    const start = lines.findIndex((l) => new RegExp(`^- id: ${escapeRegExp(id)}$`).test(l));
-    if (start < 0) return false;
-    for (let i = start + 1; i < lines.length; i += 1) {
-      if (/^- /.test(lines[i])) break;          // 下一个顶层条目
-      if (/^  disabled:\s*true\s*$/.test(lines[i])) return true;
-    }
-    return false;
+    return readPatchDisabled(text, id);
   }
 
   /**
-   * 写开关。没有该条目就补一条；有就改 `disabled` 行。
+   * 写开关。没有该条目就补一条；有就把所有同 id 块的 `disabled` 统一。
    * @returns {{ok: boolean, error?: string}}
    */
   function writeDisabled(id, disabled, expectedRevision) {
@@ -540,24 +646,8 @@ export function apply(ctx, config = {}) {
           error: '配置文件已被改动，请刷新后重试',
         };
       }
-      const lines = text.split('\n');
-      const start = lines.findIndex((l) => new RegExp(`^- id: ${escapeRegExp(id)}$`).test(l));
-      if (start < 0) {
-        // 没这个条目：追加到末尾（顶层）
-        const add = disabled ? [`- id: ${id}`, '  disabled: true'] : [`- id: ${id}`, '  disabled: false'];
-        const next = `${text.replace(/\s*$/, '')}\n\n${add.join('\n')}\n`;
-        mkdirSync(dirname(file), { recursive: true });
-        writeTextAtomic(file, next);
-        return { ok: true, revision: revisionOf(next) };
-      }
-      // 有：在这个块里找 disabled 行
-      let end = lines.length;
-      for (let i = start + 1; i < lines.length; i += 1) if (/^- /.test(lines[i])) { end = i; break; }
-      const block = lines.slice(start, end);
-      const di = block.findIndex((l) => /^  disabled:/.test(l));
-      if (di >= 0) block[di] = `  disabled: ${disabled}`;
-      else block.splice(1, 0, `  disabled: ${disabled}`);
-      const next = [...lines.slice(0, start), ...block, ...lines.slice(end)].join('\n');
+      const next = setPatchDisabled(text, id, disabled);
+      mkdirSync(dirname(file), { recursive: true });
       writeTextAtomic(file, next);
       return { ok: true, revision: revisionOf(next) };
     } catch (e) { return { ok: false, error: String(e) }; }
