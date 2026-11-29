@@ -2,14 +2,14 @@
 
 [English](./README.md)
 
-一套面向两个长期运行、独立 agent 的参考架构，包含持续记忆，并以 Cordis 插件集实现。
+一套面向两个长期运行、角色不同的 agent 的参考架构——一个主管、一个陪伴——共用一套 Cordis 插件实现持续记忆。
 
 [![CI](https://github.com/epigrove/pisces/actions/workflows/ci.yml/badge.svg)](https://github.com/epigrove/pisces/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 ## 这是什么
 
-Pisces 在同一套 Cordis 插件系统上运行两个独立 agent。二者各自拥有记忆、情绪、人设和判断，通过文件与通道协作。
+Pisces 在同一套 Cordis 插件系统上运行两个角色不同的 agent：主管负责运维与审核，陪伴负责聊天与记忆。二者各自拥有记忆、情绪、人设和判断，通过文件与通道协作。
 
 这些逻辑都在插件中，不依赖托管记忆服务。通道只是传输层，不是 agent 身份；换掉通道，agent 仍然是同一个。
 

@@ -2,14 +2,14 @@
 
 [中文](./README.zh-CN.md)
 
-A reference architecture for two independent, long-running agents with persistent memory, built as a Cordis plugin set.
+A reference architecture for two long-running agents with different roles — a supervisor and a companion — sharing one Cordis plugin set for persistent memory.
 
 [![CI](https://github.com/epigrove/pisces/actions/workflows/ci.yml/badge.svg)](https://github.com/epigrove/pisces/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 ## What this is
 
-Pisces runs two independent agents on one Cordis plugin system. Each agent has its own memory, emotion, persona, and judgment. They cooperate through files and channels.
+Pisces runs two agents with different roles on one Cordis plugin system: a supervisor that operates and reviews, and a companion that chats and remembers. Each has its own memory, emotion, persona, and judgment; they cooperate through files and channels.
 
 This logic lives in plugins; no managed memory service is required. A channel is transport, not identity. Replacing the channel does not replace the agent.
 

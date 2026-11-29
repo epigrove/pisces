@@ -10,7 +10,7 @@
 
 ## 0. In one line
 
-Two independent agents, each with its own memory, mood, persona and judgement, run on the same plugin system and cooperate through files and channels.
+Two agents with different roles run on the same plugin system and cooperate through files and channels. Each keeps its own memory, mood, persona and judgement; the supervisor operates and reviews, the companion chats and remembers.
 **All logic lives in our own plugins; there is no managed memory service.**
 
 Stack: DSH (Cordis plugin system) + `@tencent-connect/dsh-qqbot` + an LLM provider.
