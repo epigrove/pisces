@@ -67,7 +67,7 @@ Test: **delete all QQ-specific code; if the plugin still works, it is clean.**
 | `dsh-ashu-guardian` | Launch and watch koi; optionally sync API config | For operations |
 
 **Why the split is this granular**: package boundaries follow responsibilities and process placement, so one capability can be replaced independently.
-Test coverage is not uniform; the root README's plugin list shows which packages currently have tests.
+Every plugin package ships its own tests.
 
 ---
 
@@ -107,6 +107,8 @@ Medium-term memories use the `stale` mark in the sidecar; long-term memories use
 - `obsolete` is an explicit deprecation mark on a long-term item. It stops injection, but `recall` can still find the item. Recalling it **does not** automatically undo `obsolete`; that requires an explicit call to `memory_obsolete({ undo: true })`.
 - `medium.jsonl` and `long.jsonl` are **append-only and never rewritten**. Marks and the latest recall times live in the sidecar `medium.index.json`.
 - Benefit: audit, replay and recovery need no separately constructed history; **the ledger itself is the history**.
+
+For backup, rotation, audit samples, and deletion requests, see [DATA-RETENTION](./DATA-RETENTION.md).
 
 ### 3.4 Record envelope
 

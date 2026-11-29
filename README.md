@@ -52,30 +52,30 @@ Below a weight of 0.1, a memory is no longer injected proactively. It stays in t
 
 ## Plugin set
 
-The repository contains 16 plugin packages. Every package ships both an English `README.md` and a Chinese `README.zh-CN.md`; every package has at least one test, and there are 35 `test-*.mjs` files in total.
+The repository contains 16 plugin packages. Every package ships both an English `README.md` and a Chinese `README.zh-CN.md`, plus at least one auto-discovered test suite.
 
-| Package | Purpose | Has tests |
+| Package | Purpose | Tests |
 | --- | --- | :--- |
-| `dsh-koi-decay` | Power-law decay, half-life conversion, fade thresholds, and record-envelope helpers | Yes (3 files) |
-| `dsh-pisces-config` | Single read point for model, AI, and delivery-target configuration | Yes (2 files) |
-| `dsh-pisces-panel` | Host Web GUI for the reference peer's API, model, delivery session, and plugin switches | Yes (2 files) |
-| `dsh-koi-memory` | Layered memory retrieval and injection over an append-only ledger with a stale sidecar | Yes (3 files) |
-| `dsh-koi-lexicon` | Identity anchor and per-item impressions with type-specific decay | Yes (5 files) |
-| `dsh-koi-affect` | Computes preferences, time-of-day state, and multi-dimensional mood with residue accumulation | Yes (1 file) |
-| `dsh-koi-chat` | Signed, append-only JSONL channel between the two agents | Yes (5 files) |
-| `dsh-koi-gate` | Inbound wake gating plus outbound silence and repeated-exit checks | Yes (3 files) |
-| `dsh-koi-guard` | Read-path allowlist and deterministic send confirmation | Yes (1 file) |
-| `dsh-koi-media` | Image inventory, video first-frame capture, and automatic vision on image messages | Yes (1 file) |
-| `dsh-koi-heartbeat` | Self-wake scheduler for autonomous reflection | Yes (1 file) |
-| `dsh-koi-audit` | Outbound audit trail with send receipts; records but does not block | Yes (1 file) |
-| `dsh-koi-notebook` | On-demand long-form notebook; content is queried rather than injected by default | Yes (1 file) |
-| `dsh-ashu-chat` | Host-side chat panel for exchanging messages with the reference peer | Yes (1 file) |
-| `dsh-ashu-relay` | Polls the peer channel and delivers unread peer messages into the host session | Yes (1 file) |
-| `dsh-ashu-guardian` | Starts and monitors the peer agent process and restarts it according to configuration | No |
+| `dsh-koi-decay` | Power-law decay, half-life conversion, fade thresholds, and record-envelope helpers | Yes |
+| `dsh-pisces-config` | Single read point for model, AI, and delivery-target configuration | Yes |
+| `dsh-pisces-panel` | Host Web GUI for the reference peer's API, model, delivery session, and plugin switches | Yes |
+| `dsh-koi-memory` | Layered memory retrieval and injection over an append-only ledger with a stale sidecar | Yes |
+| `dsh-koi-lexicon` | Identity anchor and per-item impressions with type-specific decay | Yes |
+| `dsh-koi-affect` | Computes preferences, time-of-day state, and multi-dimensional mood with residue accumulation | Yes |
+| `dsh-koi-chat` | Signed, append-only JSONL channel between the two agents | Yes |
+| `dsh-koi-gate` | Inbound wake gating plus outbound silence and repeated-exit checks | Yes |
+| `dsh-koi-guard` | Read-path allowlist and deterministic send confirmation | Yes |
+| `dsh-koi-media` | Image inventory, video first-frame capture, and automatic vision on image messages | Yes |
+| `dsh-koi-heartbeat` | Self-wake scheduler for autonomous reflection | Yes |
+| `dsh-koi-audit` | Outbound audit trail with send receipts; records but does not block | Yes |
+| `dsh-koi-notebook` | On-demand long-form notebook; content is queried rather than injected by default | Yes |
+| `dsh-ashu-chat` | Host-side chat panel for exchanging messages with the reference peer | Yes |
+| `dsh-ashu-relay` | Polls the peer channel and delivers unread peer messages into the host session | Yes |
+| `dsh-ashu-guardian` | Starts and monitors the peer agent process and restarts it according to configuration | Yes |
 
 ## Quick start
 
-Requires Node.js 22 or later and pnpm.
+Requires Node.js 24 or later and pnpm.
 
 ```bash
 ./install.sh                   # install dependencies, run static checks and all tests
@@ -99,13 +99,14 @@ tools/     health, privacy, and audit scripts
 
 - [Quickstart](./docs/QUICKSTART.md): configure a runnable agent
 - [Architecture](./docs/ARCHITECTURE.md): data model and design tradeoffs
+- [Data retention](./docs/DATA-RETENTION.md): storage, audit samples, backups, and deletion requests
 - [Channel](./docs/CHANNEL.md): connect a different transport
 - [Identity](./docs/IDENTITY.md): identity and persona setup
 - [Examples](./examples/README.md): walkthrough and sample records
 
 ## Status
 
-Pisces is a pre-1.0 reference implementation (`0.1.0`). Runtime support starts at Node.js 22; CI uses Node.js 24. The package counts above reflect the current repository tree.
+Pisces is a pre-1.0 reference implementation (`0.1.0`). Runtime support and CI target Node.js 24. The plugin list above reflects the current repository tree.
 
 Repository privacy checks use `tools/privacy-scan.mjs`, the same scanner CI runs before every push. `ops/report-leaks.sh` only summarizes runtime outbound content; it does not scan the repository.
 

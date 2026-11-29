@@ -52,30 +52,30 @@ Pisces 在同一套 Cordis 插件系统上运行两个角色不同的 agent：�
 
 ## 插件集
 
-仓库包含 16 个插件包，**每个包都有中英两份 README**（`README.md` / `README.zh-CN.md`），16 个包都有测试，共 35 个 `test-*.mjs` 文件。
+仓库包含 16 个插件包，**每个包都有中英两份 README**（`README.md` / `README.zh-CN.md`），并至少带一套由脚本自动发现的测试。
 
-| 包名 | 用途 | 有测试 |
+| 包名 | 用途 | 测试 |
 | --- | --- | :--- |
-| `dsh-koi-decay` | 幂律衰减、半衰期换算、淡出阈值与记录信封工具 | 有（3 个） |
-| `dsh-pisces-config` | 模型、AI 与投递目标配置的统一读口 | 有（2 个） |
-| `dsh-pisces-panel` | 宿主 Web GUI，用于参考对端的 API、模型、投递会话与插件开关 | 有（2 个） |
-| `dsh-koi-memory` | 基于只增账本和过期侧车的分层记忆检索与注入 | 有（3 个） |
-| `dsh-koi-lexicon` | 内核身份锚点，以及按条目类型分别衰减的印象 | 有（5 个） |
-| `dsh-koi-affect` | 现算好感、时段状态与多维情绪，支持残差累积 | 有（1 个） |
-| `dsh-koi-chat` | 两个 agent 之间的带签名追加式 JSONL 通道 | 有（5 个） |
-| `dsh-koi-gate` | 入站唤醒门控，以及出站静默词与退场重复判定 | 有（3 个） |
-| `dsh-koi-guard` | 读取路径白名单与确定性的发送前确认 | 有（1 个） |
-| `dsh-koi-media` | 图片库存、视频首帧与带图消息自动识图 | 有（1 个） |
-| `dsh-koi-heartbeat` | 自主反思用的自我唤醒调度器 | 有（1 个） |
-| `dsh-koi-audit` | 带发送回执的外发审计流水，只记录不拦截 | 有（1 个） |
-| `dsh-koi-notebook` | 按需查询长内容，默认不注入上下文 | 有（1 个） |
-| `dsh-ashu-chat` | 宿主侧与参考对端收发消息的聊天面板 | 有（1 个） |
-| `dsh-ashu-relay` | 轮询对端通道，把未读消息投递到宿主会话 | 有（1 个） |
-| `dsh-ashu-guardian` | 按配置拉起并巡检对端 agent 进程，必要时重启 | 无 |
+| `dsh-koi-decay` | 幂律衰减、半衰期换算、淡出阈值与记录信封工具 | 有 |
+| `dsh-pisces-config` | 模型、AI 与投递目标配置的统一读口 | 有 |
+| `dsh-pisces-panel` | 宿主 Web GUI，用于参考对端的 API、模型、投递会话与插件开关 | 有 |
+| `dsh-koi-memory` | 基于只增账本和过期侧车的分层记忆检索与注入 | 有 |
+| `dsh-koi-lexicon` | 内核身份锚点，以及按条目类型分别衰减的印象 | 有 |
+| `dsh-koi-affect` | 现算好感、时段状态与多维情绪，支持残差累积 | 有 |
+| `dsh-koi-chat` | 两个 agent 之间的带签名追加式 JSONL 通道 | 有 |
+| `dsh-koi-gate` | 入站唤醒门控，以及出站静默词与退场重复判定 | 有 |
+| `dsh-koi-guard` | 读取路径白名单与确定性的发送前确认 | 有 |
+| `dsh-koi-media` | 图片库存、视频首帧与带图消息自动识图 | 有 |
+| `dsh-koi-heartbeat` | 自主反思用的自我唤醒调度器 | 有 |
+| `dsh-koi-audit` | 带发送回执的外发审计流水，只记录不拦截 | 有 |
+| `dsh-koi-notebook` | 按需查询长内容，默认不注入上下文 | 有 |
+| `dsh-ashu-chat` | 宿主侧与参考对端收发消息的聊天面板 | 有 |
+| `dsh-ashu-relay` | 轮询对端通道，把未读消息投递到宿主会话 | 有 |
+| `dsh-ashu-guardian` | 按配置拉起并巡检对端 agent 进程，必要时重启 | 有 |
 
 ## 快速开始
 
-需要 Node.js 22 或更高版本，以及 pnpm。
+需要 Node.js 24 或更高版本，以及 pnpm。
 
 ```bash
 ./install.sh                   # 安装依赖，执行静态检查与全部测试
@@ -99,13 +99,14 @@ tools/     体检、隐私与审计脚本
 
 - [快速开始](./docs/QUICKSTART.zh-CN.md)：配置一个能运行的 agent
 - [架构](./docs/ARCHITECTURE.zh-CN.md)：数据模型与设计取舍
+- [数据留存](./docs/DATA-RETENTION.zh-CN.md)：存储、审计抽样、备份与删除请求
 - [通道](./docs/CHANNEL.zh-CN.md)：接入其他传输方式
 - [身份](./docs/IDENTITY.zh-CN.md)：身份与人设配置
 - [示例](./examples/README.md)：走查脚本与样例记录
 
 ## 状态
 
-Pisces 是 pre-1.0 参考实现（`0.1.0`）。运行时要求 Node.js 22 或更高版本；CI 使用 Node.js 24。上面的包数量来自当前仓库结构。
+Pisces 是 pre-1.0 参考实现（`0.1.0`）。运行时与 CI 以 Node.js 24 为准。上面的插件清单来自当前仓库结构。
 
 仓库隐私检查由 `tools/privacy-scan.mjs` 负责，CI 每次推送前跑的就是它。`ops/report-leaks.sh` 只汇总运行时外发内容，不扫描仓库。
 

@@ -13,7 +13,7 @@
 
 | 依赖 | 说明 |
 |---|---|
-| Node.js ≥ 22 | CI 使用 Node.js 24 |
+| Node.js ≥ 24 | CI 使用 Node.js 24 |
 | pnpm | 负责 workspace 链接；不要手改 `node_modules` |
 | DSH | 插件宿主，可选但实际运行 agent 时必需 |
 
@@ -33,9 +33,8 @@
 ./install.sh
 ```
 
-它会执行 `pnpm install`、语法检查、未定义引用检查和当前已有的
-`test-*.mjs`。测试覆盖并非每包都有，实际缺口见
-[README 的插件清单](../README.zh-CN.md#插件集)。
+它会执行 `pnpm install`、语法检查、未定义引用检查，以及每个包中由脚本
+自动发现的 `test-*.mjs` 测试。
 
 再看一个不写文件的最小示例：
 

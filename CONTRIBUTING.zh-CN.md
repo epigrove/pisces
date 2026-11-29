@@ -6,7 +6,7 @@
 
 ## 开发环境
 
-需要 Node.js 22 或更高版本（CI 使用 Node.js 24）和 pnpm。
+需要 Node.js 24 和 pnpm（CI 使用同一个 Node.js 24）。
 
 ```bash
 ./install.sh --check

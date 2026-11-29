@@ -14,7 +14,7 @@ and connect a channel plugin.
 
 | Dependency | Description |
 |---|---|
-| Node.js ≥ 22 | CI uses Node.js 24 |
+| Node.js ≥ 24 | CI uses Node.js 24 |
 | pnpm | Handles workspace linking; do not edit `node_modules` by hand |
 | DSH | Plugin host; optional, but required to actually run an agent |
 
@@ -35,9 +35,8 @@ so inspect the output instead of relying only on the exit code.
 ./install.sh
 ```
 
-This runs `pnpm install`, syntax checks, undefined-reference checks, and the existing
-`test-*.mjs` files. Test coverage is not uniform across packages; see the
-[plugin inventory](../README.md#plugin-set) for the actual gaps.
+This runs `pnpm install`, syntax checks, undefined-reference checks, and every
+package's auto-discovered `test-*.mjs` suite.
 
 Then run a minimal example that does not write files:
 

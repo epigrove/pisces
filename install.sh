@@ -28,10 +28,10 @@ die()  { printf '\n\033[31m❌ %s\033[0m\n' "$*"; exit 1; }
 # ── 1. 环境 ──────────────────────────────────────────────
 info "1/4 检查环境"
 
-command -v node >/dev/null 2>&1 || die "没装 node。需要 Node.js ≥ 22（与 package.json engines 一致）。"
+command -v node >/dev/null 2>&1 || die "没装 node。需要 Node.js ≥ 24（与 package.json engines 一致）。"
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  die "node 版本太低（$(node -v)），需要 ≥ 22（package.json engines 与 CI 都按 22+ 测的）。"
+if [ "$NODE_MAJOR" -lt 24 ]; then
+  die "node 版本太低（$(node -v)），需要 ≥ 24（package.json engines 与 CI 都按 24 测的）。"
 fi
 ok "node $(node -v)"
 

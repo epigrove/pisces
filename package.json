@@ -3,9 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
-  "packageManager": "pnpm@12",
+  "packageManager": "pnpm@12.18.0",
   "description": "Pisces 双 agent 架构参考实现（上游仓库）。node_modules 由 pnpm 生成，不手改。",
   "license": "MIT",
   "devDependencies": {

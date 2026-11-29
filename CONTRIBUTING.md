@@ -9,7 +9,7 @@ deployment data into the repository.
 
 ## Development setup
 
-You need Node.js 22 or newer (CI uses Node.js 24) and pnpm.
+You need Node.js 24 and pnpm (CI uses the same Node.js 24).
 
 ```bash
 ./install.sh --check
