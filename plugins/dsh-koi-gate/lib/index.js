@@ -24,7 +24,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SILENCE_TOKEN } from './silence.mjs';
 import { allow as allowImpl } from './says.js';
-import { installSelftalk } from './selftalk-gate.mjs';
+import { installSelftalk, markOutgoing, setHeardAppender } from './selftalk-gate.mjs';
+import { pendingHeard, markHeardConsumed, renderHeard } from './heard.mjs';
 
 // ── 纯规则（原 dsh-koi-rules 的公共面） ─────────────────
 export { isPureAside } from './aside.mjs';
@@ -209,6 +210,17 @@ export function installSendLog(bot, log, contextOf = () => ({})) {
     ].join(' ');
     safeLog(`[send] ${ok ? 'ok' : 'failed'} ${detail}${err ? ` err=${err}` : ''}`);
     publishSendResult(result);
+    // 2026-12-01 门控 v2：延续对话窗口按「她最后一条真的发出去了」开始算，不按入站时间
+    if (ok) {
+      try {
+        // 真实 SDK 的 target 是 { targetId }；sendMedia/流式也走这里
+        const t = opts?.target ?? {};
+        const gid = [t.groupOpenid, t.group_openid, t.targetId, t.id, t.openid]
+          .map((v) => (v === undefined || v === null ? '' : String(v)))
+          .find((v) => v !== '');
+        if (gid !== undefined && gid !== '') markOutgoing(gid, Date.now());
+      } catch { /* 取不到群号就不更新，延续规则退回不生效 */ }
+    }
     // 只记发图（附件发送）：那才是「发不出去」会指的东西
     if (via === 'sendMedia') {
       rememberMediaSend({
@@ -387,12 +399,33 @@ function lastSendLine() {
   return `【最近一次发图】${when} 失败：${why}（${where}）`;
 }
 
-export function apply(ctx) {
+export function apply(ctx, config = {}) {
   /**
    * 直接 console.log：ctx.logger 的输出**不进 koi.log**，运维看不到。
    * 2026-11-24 审计插件就栽在这上面（contract-audit 抓到），这里一开始也在犯。
    */
   const log = (m) => console.log(m);
+
+  /**
+   * 2026-12-01 门控 v2：旁听块由门控在**放行那条消息时**直接拼进消息正文。
+   * 不走 assemble，就没有「心跳轮/别的群提前消费」的问题。
+   * 拼进去的文本会随这条 user message 进入会话历史；memory/lexicon 解析时剥掉（见 HEARD_MARKER）。
+   */
+  /**
+   * 旁听注入器：返回 `{ block, commit }`。
+   * 游标**由门控在 next() 成功之后**才推进（commit）——拼进去但消息最终没被 DSH 接住，
+   * 这批旁听不该算已经补过。
+   */
+  setHeardAppender((gid) => {
+    let limit = Number(config?.heardLimit ?? 3);
+    if (!Number.isFinite(limit) || limit <= 0) limit = limit === 0 ? 0 : 3;
+    const pending = pendingHeard({ gid, limit });
+    if (pending.length === 0) return { block: '', commit: () => {} };
+    return {
+      block: renderHeard(pending),
+      commit: () => markHeardConsumed(gid, pending),
+    };
+  });
 
   // DSH 的 assembly 是结构（{ sections: [...] }），不是字符串——拼字符串会破坏流水线。
   ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
@@ -405,19 +438,25 @@ export function apply(ctx) {
       '- 内部进度可以说，但要讲得让人听得懂；行话（版本号/字段名/某栏）等于没说。',
     ].join('\n');
     const ctxLine = lastSendLine();
+    /**
+     * 2026-12-01 门控 v2：**没叫醒她的消息也要让她看得见**。
+     * 这次醒来时把最近 3 条没补过的旁听消息放进 contexts，补完推进游标。
+     * 只是背景，不写「这句在问你」的暗示——回不回是她自己的事。
+     */
     if (base && typeof base === 'object' && Array.isArray(base.sections)) {
+      const contexts = [...(base.contexts ?? [])];
+      if (ctxLine !== '') contexts.push({ name: 'koi:last-send', text: ctxLine });
       return {
         ...base,
         sections: [...base.sections, { name: 'koi:outbound', order: 97, text }],
-        // 一行，只有一条；旧的被覆盖（见 rememberMediaSend / readLastMediaSend）
-        ...(ctxLine === '' ? {} : { contexts: [...(base.contexts ?? []), { name: 'koi:last-send', text: ctxLine }] }),
+        ...(contexts.length === 0 ? {} : { contexts }),
       };
     }
     return base;
   });
 
   log('[koi-gate] 已启用：入口门控 createGate() + 出口判定 allow() + 自查段已注入提示词');
-  return () => {};
+  return () => { setHeardAppender(null); };
 }
 
 /** 兜底：万一有人从旧包名迁过来，至少能在运行时报出一句清楚的话 */

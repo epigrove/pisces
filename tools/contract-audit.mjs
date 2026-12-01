@@ -78,7 +78,7 @@ const CONTRACTS = [
   { id: 'plugin:lexicon', kind: 'log', expect: 'koi-lexicon] ready', why: '语料/人' },
   { id: 'plugin:audit', kind: 'log', expect: 'koi-audit] ready', why: '外发审计' },
   { id: 'plugin:gate', kind: 'log', expect: 'koi-gate] 已启用', why: '出入口判定（2026-11-24 三包合并后的唯一入口）' },
-  { id: 'gate:deps', kind: 'log', expect: '[selftalk] 已启用', why: 'gate 的入口门控被通道真的调到了（不只是装上了）' },
+  { id: 'gate:deps', kind: 'log', expect: '[gate] 已启用 v2', why: 'gate v2 的入口门控被通道真的调到了（不只是装上了）' },
   { id: 'gate:send-log', kind: 'log', expect: '出站投递日志已装上', why: 'B3：出站结果留痕（真的发没发得出去，得看 [send] 行）' },
 ];
 

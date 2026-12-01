@@ -460,8 +460,29 @@ function parseQuoteOf(raw) {
   }
   return undefined;
 }
+/**
+ * 门控 v2 会把「你没接的话」旁听块拼在入站消息末尾（见 dsh-koi-gate/lib/heard.mjs 的 HEARD_MARKER）。
+ * 那是**给这一轮的背景**，不是她收到的正文，剥掉别写进短期记忆。
+ *
+ * 只在**严格的尾部结构**下才剥：标记行 + 至少一行 `- HH:MM ` 开头。用户在正文里打同样的
+ * 标题不会触发截断（否则等于用户能删掉自己的记忆）。
+ */
+const HEARD_MARKER = '【你没接的话·仅本轮】';
+function stripHeardBlock(raw) {
+  const text = String(raw ?? '');
+  const idx = text.lastIndexOf(`\n${HEARD_MARKER}`);
+  if (idx < 0) return text;
+  const tail = text.slice(idx + 1).split(/\r?\n/).filter((x) => x.trim() !== '');
+  if (tail.length < 2) return text;
+  if (!tail[0].startsWith(HEARD_MARKER)) return text;
+  if (!tail.slice(1).every((x) => /^- \d{2}:\d{2} /.test(x))) return text;
+  return text.slice(0, idx).trim();
+}
+
 function parseIncoming(raw, person = null) {
   let text = String(raw ?? '').trim();
+  if (text === '') return null;
+  text = stripHeardBlock(text);
   if (text === '') return null;
   if (NOISE_PREFIX.some((p) => text.startsWith(p))) return null;
   // 图片路径没有语义，白占缓冲，剥掉；正文留个占位

@@ -33,16 +33,17 @@ function makeGate(ctx = {}, config = {}) {
  * 跑一条消息，返回有没有被放行到下一步。
  * c 需要 stop()——门控用它无声地"掐断"这条消息。
  */
-async function run(mw, message) {
-  return (await runDetailed(mw, message)).passed;
+async function run(mw, message, state = {}) {
+  return (await runDetailed(mw, message, state)).passed;
 }
 
-async function runDetailed(mw, message) {
+async function runDetailed(mw, message, state = {}) {
   let passed = false;
   let stopped = false;
   let stoppedBy = '';
   await mw({
     message,
+    state,
     stop: (reason) => { stopped = true; stoppedBy = String(reason ?? ''); },
   }, async () => { passed = true; });
   return { passed, stopped, stoppedBy };
@@ -85,39 +86,88 @@ async function runDetailed(mw, message) {
   ok('单条无关消息 → 不叫（攒不够）', first === false);
 }
 
-// ── 模型说「不要」：不叫 ──────────────────────────────────
-{
-  const llm = {
-    listProviders: () => [{ id: 'test' }],
-    stream: async function* () {
-      yield { type: 'text-delta', text: '不要' };
-    },
-  };
-  const mw = makeGate({ get: (k) => (k === 'llm' ? llm : undefined), config: {} });
-  const g = 'g-judge-no';
-  let passed = false;
-  // 攒够条数
-  for (let i = 0; i < 4; i += 1) {
-    passed = await run(mw, { kind: 'group', groupOpenid: g, content: `闲聊第 ${i} 句`, senderName: '某人' });
-  }
-  ok('模型判「不要」→ 不叫', passed === false);
+// ── 门控 v2（2026-12-01）：删掉 LLM 判官，只认确定信号 ──────────
+const { markOutgoing } = await import('./lib/selftalk-gate.mjs');
+const heard = await import('./lib/heard.mjs');
+
+/** quote 挂在 ctx.state（middleware 的 state），不是 message 上 */
+function quoteState({ isBot = false, senderId = 'someone' } = {}) {
+  return { quote: { entry: { senderId, isBot } } };
 }
 
-// ── 模型说「要」：叫 ──────────────────────────────────────
+// 延续对话：她刚发过一条 → 普通消息也唤醒
 {
-  const llm = {
-    listProviders: () => [{ id: 'test' }],
-    stream: async function* () {
-      yield { type: 'text-delta', text: '要' };
-    },
-  };
-  const mw = makeGate({ get: (k) => (k === 'llm' ? llm : undefined), config: {} });
-  const g = 'g-judge-yes';
-  let passed = false;
-  for (let i = 0; i < 4; i += 1) {
-    passed = await run(mw, { kind: 'group', groupOpenid: g, content: `这件事你怎么看 ${i}`, senderName: '某人' });
-  }
-  ok('模型判「要」→ 叫', passed === true);
+  const mw = makeGate({});
+  const g = 'g-thread';
+  markOutgoing(g, Date.now());
+  const passed = await run(mw, { kind: 'group', groupOpenid: g, content: '接着刚才那个说', senderName: '某人' });
+  ok('10 分钟内她说过话 → 延续对话唤醒', passed === true);
+}
+
+// 延续窗口过期 → 只进旁听
+{
+  const mw = makeGate({});
+  const g = 'g-thread-old';
+  markOutgoing(g, Date.now() - 11 * 60_000);
+  const passed = await run(mw, { kind: 'group', groupOpenid: g, content: '过了十一分钟的普通消息', senderName: '某人' });
+  ok('超出 10 分钟 → 不叫醒', passed === false);
+}
+
+// 窗口内但在 @ 别人 → 不叫，只旁听
+{
+  const mw = makeGate({});
+  const g = 'g-thread-atother';
+  markOutgoing(g, Date.now());
+  const passed = await run(mw, {
+    kind: 'group', groupOpenid: g, content: '<@other> 你说', senderName: '某人',
+    mentions: [{ user_openid: 'other', is_you: false }],
+  });
+  ok('窗口内 @ 别人 → 不叫醒', passed === false);
+}
+
+// 引用她 → 叫醒（旧版没这条，被引用反而不醒）
+{
+  const mw = makeGate({});
+  const msg = { kind: 'group', groupOpenid: 'g-quote-me', content: '这句不对', senderName: '某人' };
+  ok('引用她的话 → 唤醒', await run(mw, msg, quoteState({ isBot: true })) === true);
+}
+
+// 引用别人 → 不叫醒（那是别人的对话）
+{
+  const mw = makeGate({});
+  const msg = { kind: 'group', groupOpenid: 'g-quote-other', content: '同意他说的', senderName: '某人' };
+  ok('引用别人的话 → 不叫醒', await run(mw, msg, quoteState({ isBot: false })) === false);
+}
+
+// 带图 → 叫醒
+{
+  const mw = makeGate({});
+  const passed = await run(mw, {
+    kind: 'group', groupOpenid: 'g-img', content: '', senderName: '某人',
+    attachments: [{ content_type: 'image/png' }],
+  });
+  ok('带图 → 唤醒', passed === true);
+}
+
+// 没叫醒的消息进旁听缓冲（不丢）
+{
+  const g = 'g-heard-write';
+  const mw = makeGate({});
+  await run(mw, { kind: 'group', groupOpenid: g, content: '这句没人叫她', senderName: '某甲' });
+  const pending = heard.pendingHeard({ gid: g, limit: 10 });
+  ok('没叫醒的消息写进旁听缓冲', pending.some((x) => x.text === '这句没人叫她'), JSON.stringify(pending.slice(-2)));
+}
+
+// 旁听注入格式 + 补完不重复
+{
+  const list = heard.pendingHeard({ gid: 'g-heard-write', limit: 3 });
+  const block = heard.renderHeard(list.slice(-1));
+  ok('旁听块带「不是要你回」的说明', block.includes('不是要你回'), block.slice(0, 80));
+  ok('旁听块行首是时间+名字+正文', /^- \d{2}:\d{2} [^：]+：/m.test(block), block.slice(0, 120));
+  heard.markHeardConsumed('g-heard-write', list);
+  const again = heard.pendingHeard({ gid: 'g-heard-write', limit: 3 });
+  ok('补过一次后不再重复倒给她', again.length === 0, JSON.stringify(again));
+  ok('别的群的缓冲不会串进来', heard.pendingHeard({ gid: 'g-other-group', limit: 3 }).length === 0);
 }
 
 // ── 名字被点名：硬放行，不问模型 ───────────────────────────
@@ -172,27 +222,26 @@ ok('别名含未闭合 ()[ → 初始化不抛错且按字面量命中', passed 
   ok('rivalAliases 默认为空数组，不命中任何词', passed === false);
 }
 
-// ── 批窗口按 gid:senderId 分开 ─────────────────────────────
+// ── 旁听缓冲的连发去重（v2：不再有「批窗口 stop」）────────────
 {
   const mw = makeGate({});
+  const g = 'g-same-sender';
   const first = await runDetailed(mw, {
-    kind: 'group', groupOpenid: 'g-same-sender', senderId: 'alice', content: '第一句',
+    kind: 'group', groupOpenid: g, senderId: 'alice', senderName: 'alice', content: '第一句',
   });
   const second = await runDetailed(mw, {
-    kind: 'group', groupOpenid: 'g-same-sender', senderId: 'alice', content: '第二句',
+    kind: 'group', groupOpenid: g, senderId: 'alice', senderName: 'alice', content: '第一句',
   });
-  ok('同一人批窗口内的 thin 仍 stop（保留省钱行为）',
-    first.stoppedBy === 'selftalk-quiet' && second.stoppedBy === 'selftalk-repeat');
+  ok('同一人连发：两句都不叫醒', first.passed === false && second.passed === false,
+    `${first.stoppedBy}/${second.stoppedBy}`);
+  ok('同一人同句 15 秒内只记一条', heard.pendingHeard({ gid: g, limit: 10 }).filter((x) => x.text === '第一句').length === 1);
 }
 {
   const mw = makeGate({});
-  await runDetailed(mw, {
-    kind: 'group', groupOpenid: 'g-cross-sender', senderId: 'alice', content: '甲先说',
-  });
-  const bob = await runDetailed(mw, {
-    kind: 'group', groupOpenid: 'g-cross-sender', senderId: 'bob', content: '乙接着说',
-  });
-  ok('同群另一个人的首条 thin 不落进甲的重发窗口', bob.stoppedBy === 'selftalk-quiet');
+  const g = 'g-cross-sender';
+  await runDetailed(mw, { kind: 'group', groupOpenid: g, senderId: 'alice', senderName: 'alice', content: '甲先说' });
+  const bob = await runDetailed(mw, { kind: 'group', groupOpenid: g, senderId: 'bob', senderName: 'bob', content: '乙接着说' });
+  ok('另一个人接着说也进缓冲、不叫醒', bob.passed === false && heard.pendingHeard({ gid: g, limit: 10 }).some((x) => x.text === '乙接着说'));
 }
 
 {
@@ -207,6 +256,28 @@ ok('别名含未闭合 ()[ → 初始化不抛错且按字面量命中', passed 
   ok('gate 注释说明 assemble 先于 user/message，修复点在 lexicon 的 agent/inbox/claimed',
     source.includes('system-prompt/assemble') && source.includes('user/message')
       && source.includes('agent/inbox/claimed'));
+}
+
+// ── 别名配置为空串：不能变成「全部唤醒」 ───────────────────
+{
+  process.env.QQBOT_ALIASES = '';
+  const mw = makeGate({});
+  const passed = await run(mw, { kind: 'group', groupOpenid: 'g-empty-alias', content: '完全无关的闲聊内容' });
+  ok('QQBOT_ALIASES 为空串 → 不误唤醒', passed === false);
+  delete process.env.QQBOT_ALIASES;
+}
+
+// ── 续窗口刷屏保护：同一波最多放行 3 条，其余进旁听 ─────────
+{
+  const mw = makeGate({});
+  const g = 'g-burst';
+  markOutgoing(g, Date.now());
+  const results = [];
+  for (let i = 0; i < 5; i += 1) {
+    results.push(await run(mw, { kind: 'group', groupOpenid: g, content: `普通闲聊第 ${i} 句`, senderName: '某人' }));
+  }
+  ok('同一波延续最多 3 条', results.filter(Boolean).length === 3, JSON.stringify(results));
+  ok('超出上限的进旁听缓冲', heard.pendingHeard({ gid: g, limit: 10 }).length === 2);
 }
 
 // ── 关掉开关：全部放行 ────────────────────────────────────

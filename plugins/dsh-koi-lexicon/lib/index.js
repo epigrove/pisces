@@ -1073,7 +1073,11 @@ export function apply(ctx, config = {}) {
         let touched = false;
         // 正文里去掉所有 `[名字 (openid)]` 发送人前缀再匹配：
         // 否则**每个说话人都会命中自己的名字**，等于每条消息都把发言者标成"被提到"。
-        const body = text.replace(/\[[^\]()\n]{1,64}\s*\([0-9A-Fa-f]{32}\)\]/g, ' ');
+        // 门控 v2 的旁听块只是背景：里面的名字不能算「今天被提到」，否则会污染选人排序
+        const HEARD_MARKER = '【你没接的话·仅本轮】';
+        const heardIdx = text.lastIndexOf(`\n${HEARD_MARKER}`);
+        const noHeard = heardIdx < 0 ? text : text.slice(0, heardIdx);
+        const body = noHeard.replace(/\[[^\]()\n]{1,64}\s*\([0-9A-Fa-f]{32}\)\]/g, ' ');
         for (const rec of Object.values(state.people)) {
           // 别把"自己在说话"算成"被人提到"
           if (String(rec.oid ?? '').toLowerCase() === key) continue;

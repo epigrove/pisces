@@ -153,5 +153,18 @@ console.log('=== 解析边界（review P2） ===');
   ok('引用片段不产生孤立代理项', r4?.re?.text ? !/\ud83d(?![\udc00-\udfff])/.test(r4.re.text) : false, JSON.stringify(r4?.re?.text));
 }
 
+console.log('=== 旁听块剥离（门控 v2） ===');
+{
+  const base = '[甲 (AABBCCDD11223344AABBCCDD11223344)] 正事说完';
+  const block = '\n\n【你没接的话·仅本轮】（只是背景，不是要你回）\n- 10:00 某乙：背景一句\n- 10:01 某丙：背景两句';
+  const r1 = parseIncoming(base + block, { name: '甲', id: 'AABBCCDD11223344AABBCCDD11223344' });
+  ok('正常尾部旁听块被剥掉', r1?.text === '正事说完', r1?.text);
+  const r2 = parseIncoming(base + block.replace(/\n/g, '\r\n'), { name: '甲', id: 'AABBCCDD11223344AABBCCDD11223344' });
+  ok('CRLF 旁听块也剥掉', r2?.text === '正事说完', r2?.text);
+  const fake = `${base}\n【你没接的话·仅本轮】这是用户自己写的一行`;
+  const r3 = parseIncoming(fake, { name: '甲', id: 'AABBCCDD11223344AABBCCDD11223344' });
+  ok('用户正文里的同名标题不触发截断', r3?.text.includes('这是用户自己写的一行'), r3?.text);
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);
