@@ -9,6 +9,7 @@ Controls what may wake the agent, what must be suppressed before sending, and wh
 - Provides inbound group middleware that decides only whether to wake the agent (mention, name/aliases, image, quote-reply to the agent, or a bounded continuation after its own last outgoing message). Messages it does not wake on are not dropped: they go into a per-group heard buffer and the next waking message receives the last few as background.
 - Provides outbound `allow()` and `allowOnce()`, with explicit silence-token and repeated-exit guards.
 - Injects an outbound self-check at order `97`.
+- Optionally injects a **tool-name list** (`toolList: true`) at order `1`: names only, no descriptions, resolved dynamically from the tool service for the current scope, so the agent always sees what it can use even when the full schemas are long or pruned.
 - Wraps `bot.send`, `bot.sendMedia`, and stream `update`/`complete` calls to emit correlated delivery results.
 - Exposes `onSendResult()` so audit can observe real platform success or failure.
 - Exports pure predicates for silence, aside text, leak text, exit phrases, and per-turn image/name flags.

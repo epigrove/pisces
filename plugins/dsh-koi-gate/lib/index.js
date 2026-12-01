@@ -41,7 +41,9 @@ export { allow, allowOnce } from './says.js';
 export { installSelftalk };
 
 export const name = 'koi-gate';
-export const inject = [];
+// 工具清单段要读 tools 服务的可见工具（ctx.tools.view）：必须声明依赖，
+// 否则 DSH 报 "cannot get property tools without inject"。
+export const inject = ['tools'];
 
 /**
  * 真正发送结果的模块级订阅口。
@@ -400,6 +402,17 @@ function lastSendLine() {
 }
 
 export function apply(ctx, config = {}) {
+  /** 工具清单只报一次，避免每轮刷日志（但要有生效证据，不能静默） */
+  let toolListLogged = false;
+  /**
+   * 最近一次真实请求里的工具名（来自 session/event 的 request/header）。
+   *
+   * 为什么需要它：`ctx.tools.view(undefined)` 拿到的是**全局视图**，包含被 profile
+   * restrict 掉的工具（实测她把 32 个名字列出来，真实请求只有 27 个——多了
+   * team_task_*、exit_plan_mode）。列了不存在的工具，她会去调、然后报错。
+   * 请求头里的 tools 才是她真正拿到的，拿它做兜底。
+   */
+  let lastRequestTools = [];
   /**
    * 直接 console.log：ctx.logger 的输出**不进 koi.log**，运维看不到。
    * 2026-11-24 审计插件就栽在这上面（contract-audit 抓到），这里一开始也在犯。
@@ -427,8 +440,21 @@ export function apply(ctx, config = {}) {
     };
   });
 
+  // 缓存「最近一次真实请求里的工具名」（工具清单段在拿不到本步准入面时用它）
+  try {
+    ctx.on('session/event', (_session, event) => {
+      if (event?.type !== 'request/header') return;
+      try {
+        const list = event?.data?.header?.tools;
+        if (!Array.isArray(list)) return;
+        const names = list.map((t) => t?.name).filter((x) => typeof x === 'string' && x !== '').sort();
+        if (names.length > 0) lastRequestTools = names;
+      } catch { /* 取不到就沿用上次 */ }
+    });
+  } catch { /* 事件订阅不可用：工具清单退化为不注入，不影响其它段 */ }
+
   // DSH 的 assembly 是结构（{ sections: [...] }），不是字符串——拼字符串会破坏流水线。
-  ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const base = await next();
     const text = [
       '## 出口规则（发送前自查）',
@@ -446,9 +472,61 @@ export function apply(ctx, config = {}) {
     if (base && typeof base === 'object' && Array.isArray(base.sections)) {
       const contexts = [...(base.contexts ?? [])];
       if (ctxLine !== '') contexts.push({ name: 'koi:last-send', text: ctxLine });
+      const sections = [...base.sections, { name: 'koi:outbound', order: 97, text }];
+      /**
+       * 2026-12-01（L 提的，经阿鲤转达）：**工具清单常驻在最上面那栏**。
+       * 只放名字、不带说明——她需要细节时按名字调，完整 schema 本来就在请求里。
+       *
+       * 名单**动态取**自 tools 服务（按当前 scope 的可见工具），不写死：
+       * 工具面被 profile 收窄或插件增删时，这里自动跟着变。
+       */
+      if (config?.toolList === true) {
+        try {
+          let names = [];
+          /**
+           * 优先用 `definitions(scope, toolSet)`：toolSet 是**本步准入面**，
+           * 会排除 `when: () => false` 这类本步不可调用的工具。
+           * `view(scope)` 只是注册面，会把它列成「能用」——实测请求里没有的工具被写进提示词，
+           * 她会去调然后报错。
+           */
+          try {
+            const scope = context?.scope;
+            const toolSet = context?.toolSet;
+            if (toolSet !== undefined && toolSet !== null && typeof ctx.tools?.definitions === 'function') {
+              names = ctx.tools.definitions(scope, toolSet)
+                .map((d) => d?.name)
+                .filter((x) => typeof x === 'string' && x !== '')
+                .sort();
+            }
+          } catch { /* 退回请求头那份 */ }
+          // 没有 toolSet（非模型步骤的 assemble）时用最近一次真实请求头里的工具名，
+          // 不能用全局视图——那会把被 restrict 掉的工具也列进去。
+          if (names.length === 0) names = lastRequestTools;
+          if (names.length > 0) {
+            if (!toolListLogged) {
+              toolListLogged = true;
+              console.log(`[koi-gate] 工具清单已注入：${names.length} 个名字（${names.join('、')}）`);
+            }
+            /**
+             * DSH 直接按 sections 数组顺序渲染，**不会**按 order 重排；
+             * 只是字段写 1 并不等于排最前。要「最上面那栏」就插到数组首位。
+             */
+            sections.unshift({
+              name: 'koi:tools',
+              order: Number(config?.toolListOrder ?? 1),
+              text: `【我能用的工具】${names.join('、')}`,
+            });
+          }
+        } catch (err) {
+          if (!toolListLogged) {
+            toolListLogged = true; // 失败也只报一次，避免每个 step 刷日志
+            console.log('[koi-gate] 工具清单注入失败（不影响其它段）：' + (err instanceof Error ? err.message : String(err)));
+          }
+        }
+      }
       return {
         ...base,
-        sections: [...base.sections, { name: 'koi:outbound', order: 97, text }],
+        sections,
         ...(contexts.length === 0 ? {} : { contexts }),
       };
     }
