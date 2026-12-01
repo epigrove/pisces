@@ -1,6 +1,6 @@
-中文 | [English](./QUICKSTART.md)
-
 # 快速开始
+
+中文 | [English](./QUICKSTART.md)
 
 > 目标：把这个 DSH 插件集装好、跑通示例，并准备一份最小可运行的数据目录。
 
@@ -9,7 +9,7 @@
 
 ---
 
-### 0. 前提
+## 0. 前提
 
 | 依赖 | 说明 |
 |---|---|
@@ -17,7 +17,7 @@
 | pnpm | 负责 workspace 链接；不要手改 `node_modules` |
 | DSH | 插件宿主，可选但实际运行 agent 时必需 |
 
-### 1. 安装前检查
+## 1. 安装前检查
 
 ```bash
 ./install.sh --check
@@ -27,7 +27,7 @@
 缺 Node 或 Node 版本过低会直接失败；缺 pnpm/DSH 目前只给警告并以 0 退出，
 所以要看输出，不能只看退出码。
 
-### 2. 安装并跑全部测试
+## 2. 安装并跑全部测试
 
 ```bash
 ./install.sh
@@ -42,7 +42,7 @@
 node examples/walkthrough.mjs
 ```
 
-### 3. 选择数据目录
+## 3. 选择数据目录
 
 不同插件支持的数据目录覆盖键不完全一样：
 
@@ -70,7 +70,7 @@ mkdir -p "$DATA_DIR"
 | `KOI_MASTER_NAME` | 对用户的称呼 |
 | `KOI_OWNER_QQ` / `KOI_OWNER_OID8` | 兼容旧身份路径的占位标识；新通道优先提供 `source.person` |
 
-### 4. 手工放入身份锚点
+## 4. 手工放入身份锚点
 
 `profile.core.md` **不会被自动创建**。记忆插件只读取它；核心设定默认不允许
 agent 自己改写，所以首次运行前由运维方手工放好：
@@ -103,7 +103,7 @@ $DATA_DIR/
 账本只追加、不重写。`medium.index.json` 中的 `stale` 标记表示中期记忆暂时
 不注入；长期记忆的 `obsolete` 标记表示废弃但仍可通过 recall 查到。两者都不是删除。
 
-### 5. 接入 DSH 与通道
+## 5. 接入 DSH 与通道
 
 在你的 DSH profile 中：
 
@@ -117,7 +117,7 @@ $DATA_DIR/
 
 通道接入细节见 [CHANNEL.zh-CN.md](./CHANNEL.zh-CN.md)。
 
-### 6. 两种“体检”分开用
+## 6. 两种“体检”分开用
 
 **安装前环境检查**：
 
@@ -136,7 +136,7 @@ KOI_HOME=/path/to/agent node tools/health.mjs
 它读取运行数据、会话、日志和插件状态，回答“已经跑起来的系统哪里不对”。
 未安装依赖或还没有运行数据时，运行期体检不能替代安装检查。
 
-### FAQ
+## FAQ
 
 **改了配置为什么没生效？**
 

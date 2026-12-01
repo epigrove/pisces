@@ -1,6 +1,6 @@
-[中文](./CHANNEL.zh-CN.md) | English
-
 # Wiring Up Your Own Channel
+
+[中文](./CHANNEL.zh-CN.md) | English
 
 > The channel layer in this repository does exactly one thing: **turn platform messages into text the agent understands, and send the agent's words back to the platform.**
 > Persona, memory and judgement never live in a channel.

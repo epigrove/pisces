@@ -6,6 +6,8 @@ labels: bug
 assignees: ""
 ---
 
+[中文](./bug_report.zh-CN.md) | English
+
 ## Before filing
 
 - [ ] I searched existing issues and found no duplicate.

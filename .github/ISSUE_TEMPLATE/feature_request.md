@@ -6,6 +6,8 @@ labels: enhancement
 assignees: ""
 ---
 
+[中文](./feature_request.zh-CN.md) | English
+
 ## Problem
 
 What are you unable to do today, and why does it block you?

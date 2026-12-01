@@ -1,3 +1,11 @@
+# Changelog
+
+[中文](./CHANGELOG.zh-CN.md) | English
+
+Important changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/), and versions follow semantic
+versioning.
+
 ## Unreleased
 
 ### Changed
@@ -7,14 +15,6 @@
   across turns, so the provider's prefix cache can be reused for the whole conversation history.
 - Core identity and self-accepted rules stay in the system prompt (new `koi:identity` section); only the
   parts that change each turn moved to the runtime snapshot.
-
-# Changelog
-
-[中文](./CHANGELOG.zh-CN.md) | English
-
-Important changes to this project are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/), and versions follow semantic
-versioning.
 
 ## [0.1.0] - 2026-11-26
 

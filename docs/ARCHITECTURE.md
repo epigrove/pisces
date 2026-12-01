@@ -1,6 +1,6 @@
-[中文](./ARCHITECTURE.zh-CN.md) | English
-
 # Pisces Architecture
+
+[中文](./ARCHITECTURE.zh-CN.md) | English
 
 > A long-running dual-agent system with persistent memory. This document covers **structure and trade-offs**, not environment setup (see [QUICKSTART](./QUICKSTART.md)).
 

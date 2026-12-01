@@ -1,3 +1,5 @@
+[中文](./PULL_REQUEST_TEMPLATE.zh-CN.md) | English
+
 ## Summary
 
 What problem does this PR solve, and what is the resulting behaviour?

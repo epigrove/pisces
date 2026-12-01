@@ -16,7 +16,7 @@ Thirty seconds; writes nothing, connects to nothing, pure computation. Demonstra
 
 Sample output:
 
-```
+```text
 half-life 40 days → α = 0.1867
      0 days │ 1.0000 │ normal
     40 days │ 0.5000 │ normal      ← half-life reached, exactly half

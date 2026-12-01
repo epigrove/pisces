@@ -81,6 +81,14 @@ else
   die "有「用了没导入」的引用（见上）"
 fi
 
+# 文档规范（成对的中英文件、切换行位置/格式、代码围栏、标题层级、链接）
+if node "$REPO/tools/markdown-style.mjs" --root "$REPO" >/dev/null 2>&1; then
+  ok "Markdown 规范检查通过"
+else
+  node "$REPO/tools/markdown-style.mjs" --root "$REPO" | tail -20
+  die "Markdown 规范检查失败（见上）"
+fi
+
 # ── 4. 测试 ──────────────────────────────────────────────
 info "4/4 跑测试"
 

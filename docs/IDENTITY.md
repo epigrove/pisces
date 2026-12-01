@@ -1,14 +1,14 @@
-[中文](./IDENTITY.zh-CN.md) | English
-
 # Identity abstraction: plugins do not know QQ
 
-### Why
+[中文](./IDENTITY.zh-CN.md) | English
+
+## Why
 
 The agent is not a QQ agent; QQ is only one channel in current use. Plugins must
 continue to work after every QQ-related line is removed, especially where people are
 identified.
 
-### Shape
+## Shape
 
 Structured identity is attached to `source.person` on a message:
 
@@ -34,7 +34,7 @@ Three rules:
    the channel layer; plugins do not parse `[nickname (openid)]` unless they explicitly
    use the migration fallback marked as legacy.
 
-### Interface
+## Interface
 
 `dsh-pisces-config/identity.mjs`:
 
@@ -51,7 +51,7 @@ mean the repository already implements owner-based allow/block behavior. When ow
 permissions are required, the caller must read the configuration itself and wire the
 check in explicitly.
 
-### External prerequisite: qqbot inbound patch
+## External prerequisite: qqbot inbound patch
 
 Attaching `source.person` to qqbot inbound events requires patching
 `@tencent-connect/dsh-qqbot`. **This repository does not include that qqbot patch.**
@@ -79,7 +79,7 @@ To verify against the actual package:
 QQBOT_PKG=/path/to/dsh-qqbot node ops/patch-qqbot.mjs
 ```
 
-### Behavior without the patch
+## Behavior without the patch
 
 - `dsh-koi-memory` still listens for messages. When the `[nickname (32-hex)]` text
   marker is present, it falls back to the old parser and takes the name and the first
@@ -98,7 +98,7 @@ These fallbacks do not crash the plugins, but they lose the key cross-platform
 identity capability. An open-source deployment that uses QQ should therefore list
 this patch as an external prerequisite.
 
-### Migration status
+## Migration status
 
 | Area | Status |
 |---|---|

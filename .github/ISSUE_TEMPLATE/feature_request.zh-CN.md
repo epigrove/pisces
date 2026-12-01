@@ -6,6 +6,8 @@ labels: enhancement
 assignees: ""
 ---
 
+中文 | [English](./feature_request.md)
+
 ## 问题
 
 你遇到的具体问题是什么？现在为什么无法完成这项工作？

@@ -1,13 +1,13 @@
-中文 | [English](./IDENTITY.md)
-
 # 身份抽象：插件不认识 QQ
 
-### 为什么
+中文 | [English](./IDENTITY.md)
+
+## 为什么
 
 agent 不是 QQ agent；QQ 只是当前使用的一种通道。插件必须能在删掉所有 QQ
 相关代码后继续工作，尤其是人的唯一标识符。
 
-### 形状
+## 形状
 
 结构化身份挂在消息的 `source.person` 上：
 
@@ -30,7 +30,7 @@ source = {
 3. **通道负责翻译**。平台字段到 `person` 的映射在通道层；插件不解析
    `[昵称 (openid)]`，除非显式使用标注为 legacy 的迁移兜底。
 
-### 接口
+## 接口
 
 `dsh-pisces-config/identity.mjs`：
 
@@ -45,7 +45,7 @@ source = {
 `owners: ['qq:<id>', 'web:<id>']` 只是预留的配置形状，不代表仓库已经实现
 “按 owner 放行/拦截”。需要主人权限时，调用方必须自己读取配置并显式接入。
 
-### 外部前置条件：qqbot 入站补丁
+## 外部前置条件：qqbot 入站补丁
 
 让 qqbot 入站事件带上 `source.person` 需要给
 `@tencent-connect/dsh-qqbot` 打补丁。**本仓库没有附带这份 qqbot patch。**
@@ -71,7 +71,7 @@ source = {
 QQBOT_PKG=/path/to/@tencent-connect/dsh-qqbot node ops/patch-qqbot.mjs
 ```
 
-### 没有补丁时的降级行为
+## 没有补丁时的降级行为
 
 - `dsh-koi-memory` 仍会监听消息；有 `[昵称 (32位 hex)]` 文本标记时，退回旧解析，
   从中取名字和 id 前 8 位。
@@ -85,7 +85,7 @@ QQBOT_PKG=/path/to/@tencent-connect/dsh-qqbot node ops/patch-qqbot.mjs
 降级不会让插件崩溃，但会失去跨平台身份的关键能力，所以开源部署若使用 QQ，
 应把这份补丁列为外部前置条件。
 
-### 迁移状态
+## 迁移状态
 
 | 位置 | 状态 |
 |---|---|

@@ -1,6 +1,6 @@
-[中文](./DATA-RETENTION.zh-CN.md) | English
-
 # Data retention
+
+[中文](./DATA-RETENTION.zh-CN.md) | English
 
 > This document describes what the current code writes to disk, what survives fading,
 > and the operator procedures needed for backup, rotation, and deletion requests. It
@@ -192,4 +192,3 @@ There are three distinct lifetimes:
 When deleting inventory media, remove or update the index entry and every associated
 file/replica under an approved procedure. Also scan `media/` for unindexed legacy files,
 which `recall_image` can discover even though they have no inventory description.
-

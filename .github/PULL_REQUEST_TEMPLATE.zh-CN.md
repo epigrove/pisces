@@ -1,3 +1,5 @@
+中文 | [English](./PULL_REQUEST_TEMPLATE.md)
+
 ## 摘要
 
 说明这个 PR 解决的问题和最终行为。

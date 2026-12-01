@@ -28,6 +28,9 @@ jobs:
       - name: no undefined references
         run: node ops/check-undefined-refs.mjs
 
+      - name: markdown docs style
+        run: node tools/markdown-style.mjs --root .
+
       # 自动发现所有 test-*.mjs，不再手写清单——
       # 手写清单会让新包的测试永远不进 CI（2026-11-16 就是这样漏的）。
       - name: all package tests

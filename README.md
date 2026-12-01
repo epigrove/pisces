@@ -1,6 +1,6 @@
 # Pisces
 
-[中文](./README.zh-CN.md)
+[中文](./README.zh-CN.md) | English
 
 A reference architecture for two long-running agents with different roles — a supervisor and a companion — sharing one Cordis plugin set for persistent memory.
 

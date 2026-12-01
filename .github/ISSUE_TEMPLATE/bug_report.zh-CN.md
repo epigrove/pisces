@@ -6,6 +6,8 @@ labels: bug
 assignees: ""
 ---
 
+中文 | [English](./bug_report.md)
+
 ## 先确认
 
 - [ ] 我已搜索现有 issue，没有找到相同问题。

@@ -1,6 +1,6 @@
-中文 | [English](./ARCHITECTURE.md)
-
 # Pisces 架构说明
+
+中文 | [English](./ARCHITECTURE.md)
 
 > 一个长期运行、有持续记忆的双 agent 系统。本文讲**结构与取舍**，不讲怎么配环境（见 [QUICKSTART](./QUICKSTART.zh-CN.md)）。
 

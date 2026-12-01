@@ -38,9 +38,8 @@ update every affected location:
 5. Update affected documentation. Documentation must describe the code as it
    exists now, not an interface that is only planned.
 
-When adding or removing a plugin package, also update the 16-package list and
-the README/test counts in the root README, as well as the plugin table in the
-architecture documentation.
+When adding or removing a plugin package, also update the plugin list and table in
+the root README, as well as the plugin table in the architecture documentation.
 
 ## Testing requirements
 
@@ -65,6 +64,28 @@ node -e "for (const f of require('fs').readdirSync('plugins')) { try { JSON.pars
 Do not add only a display script that can never fail. Tests that perform I/O
 must use `mkdtemp()` or an explicit temporary directory and must not depend on
 state left in the repository after they finish.
+
+## Documentation conventions
+
+Every user-facing document is bilingual and every Markdown file follows the same
+layout. `node tools/markdown-style.mjs --root .` checks all of it, and both CI and
+`install.sh` run that check.
+
+- **Pairs.** English is `NAME.md`; Chinese is `NAME.zh-CN.md`. A file without its
+  pair fails the check.
+- **Language switcher.** Exactly one line, always the same text:
+  - English file: `[中文](./NAME.zh-CN.md) | English`
+  - Chinese file: `中文 | [English](./NAME.md)`
+- **Switcher position.** Directly after the H1: line 1 is the `# Title`, line 2 is
+  blank, line 3 is the switcher, line 4 is blank, then the content. In a file with
+  YAML front matter (issue templates) the front matter stays first, then a blank
+  line, the switcher, a blank line, and the content.
+- **Headings.** One H1 per file, no level jumps (`H1 → H3` is invalid). Section
+  headings start at H2.
+- **Code blocks.** Always open a fence with a language (`bash`, `json`, `text`, …).
+- **Layout.** LF line endings, exactly one trailing newline, no tabs, no trailing
+  whitespace, at most one blank line in a row, consistent table columns, one list
+  marker per list, and relative links that resolve.
 
 ## What to submit
 

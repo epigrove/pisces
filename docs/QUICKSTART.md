@@ -1,6 +1,6 @@
-[中文](./QUICKSTART.zh-CN.md) | English
-
 # Quick start
+
+[中文](./QUICKSTART.zh-CN.md) | English
 
 > Goal: install this DSH plugin collection, run the example, and prepare a minimal data directory.
 
@@ -10,7 +10,7 @@ and connect a channel plugin.
 
 ---
 
-### 0. Prerequisites
+## 0. Prerequisites
 
 | Dependency | Description |
 |---|---|
@@ -18,7 +18,7 @@ and connect a channel plugin.
 | pnpm | Handles workspace linking; do not edit `node_modules` by hand |
 | DSH | Plugin host; optional, but required to actually run an agent |
 
-### 1. Check before installation
+## 1. Check before installation
 
 ```bash
 ./install.sh --check
@@ -29,7 +29,7 @@ dependencies or write runtime data. It exits with a failure if Node is missing o
 old. A missing pnpm or DSH currently produces only a warning and exits with status 0,
 so inspect the output instead of relying only on the exit code.
 
-### 2. Install and run all tests
+## 2. Install and run all tests
 
 ```bash
 ./install.sh
@@ -44,7 +44,7 @@ Then run a minimal example that does not write files:
 node examples/walkthrough.mjs
 ```
 
-### 3. Choose the data directory
+## 3. Choose the data directory
 
 Plugins support different sets of data-directory overrides:
 
@@ -74,7 +74,7 @@ Common named variables:
 | `KOI_MASTER_NAME` | How the agent addresses the user |
 | `KOI_OWNER_QQ` / `KOI_OWNER_OID8` | Placeholder identifiers for the legacy identity path; new channels should prefer `source.person` |
 
-### 4. Add the identity anchor manually
+## 4. Add the identity anchor manually
 
 `profile.core.md` **is not created automatically**. The memory plugin only reads it,
 and the core settings do not allow the agent to rewrite them by default. The operator
@@ -111,7 +111,7 @@ The ledger is append-only and is not rewritten. The `stale` flag in
 `obsolete` flag on long-term memory means the memory is obsolete but can still be
 found by recall. Neither flag deletes anything.
 
-### 5. Connect DSH and a channel
+## 5. Connect DSH and a channel
 
 In your DSH profile:
 
@@ -127,7 +127,7 @@ workspace, or pnpm should install the repository as local packages; finally, run
 
 See [CHANNEL.md](./CHANNEL.md) for channel integration details.
 
-### 6. Keep the two kinds of health checks separate
+## 6. Keep the two kinds of health checks separate
 
 **Pre-installation environment check**:
 
@@ -147,7 +147,7 @@ It reads runtime data, sessions, logs, and plugin status to answer what is wrong
 an already running system. When dependencies are not installed or no runtime data
 exists yet, the runtime health check cannot replace the installation check.
 
-### FAQ
+## FAQ
 
 **Why did my configuration change have no effect?**
 
