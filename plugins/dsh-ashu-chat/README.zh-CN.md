@@ -30,7 +30,7 @@
 
 | 键 | 默认值 | 作用 |
 |---|---|---|
-| `koiHome` | `$KOI_HOME`，否则 `$HOME/koi` | 存放 `.koi/chat.jsonl`、`.koi/chat.key` 与 `.koi/workspace` 的根目录。 |
+| `koiHome` | `$KOI_HOME`，否则 `$HOME` | 存放 `.koi/chat.jsonl`、`.koi/chat.key` 与 `.koi/workspace` 的根目录。 |
 
 ## 接口
 

@@ -15,7 +15,8 @@
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
-ROOT="${KOI_HOME:-$(cd "$(dirname "$SELF")/.." && pwd)}"
+# 2026-12-03 二轮评审 P1：数据根默认 $HOME，与插件/guardian 一致（原默认代码根会制造 KOI_HOME 分叉）。
+ROOT="${KOI_HOME:-$HOME}"
 DSH_HOME="${KOI_DSH_HOME:-$ROOT/.dsh-home}"
 WORKDIR="${KOI_WORKDIR:-$ROOT}"
 PROFILE="${KOI_PROFILE_NAME:-koi}"

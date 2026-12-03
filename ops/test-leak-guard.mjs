@@ -35,7 +35,9 @@ allow('随便说一句', { target: 'c2c' });
 ok('到期条目被清理', JSON.parse(readFileSync(join(D,'.koi','outbound-whitelist.json'),'utf8')).every(e=>e.w!=='过期词'));
 
 ok('退场首次放行', guardExit('睡了','g')===false);
-ok('同日睡类变体丢', guardExit('睡了，睡到天亮','g')===true);
+// 2026-12-03 二轮评审 P2：退场分支整句锚定后，复合句「睡了，睡到天亮」不再判退场（宁可漏放不误伤）。
+// 去重用整句锚定的睡类变体「去睡了」验证。
+ok('同日睡类变体丢', guardExit('去睡了','g')===true);
 ok('leave 首次放行', guardExit('告辞','g')===false);
 ok('同日 leave 同类丢', guardExit('退下了','g')===true);
 ok('实质内容清标记', guardExit('正常一句实质内容','g')===false);

@@ -29,7 +29,7 @@
 
 | 键 | 默认值 | 作用 |
 |---|---|---|
-| `koiHome` | `$KOI_HOME`，否则 `$HOME/koi` | 对端根目录，包含 `.koi`、`.dsh-home` 与 `plugins`。 |
+| `koiHome` | `$KOI_HOME`，否则 `$HOME` | 对端根目录，包含 `.koi`、`.dsh-home` 与 `plugins`。 |
 | `sharedModelEnv` | `$PISCES_SHARED_MODEL_ENV`，否则为空 | 可选共享模型环境文件，用作实时模型回退。 |
 
 面板还用 `DSH_HOME` 判断 credentials 服务能否写入对端凭据。命名回退读取 `KOI_AGENT_NAME`、`KOI_SELF_TITLE`、`QQBOT_ALIASES`、`KOI_MASTER_NAME`、`KOI_OWNER_OID8`、`KOI_OWNER_QQ`；override 中已保存的命名值优先。

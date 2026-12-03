@@ -30,7 +30,7 @@ The cost is base64 overhead and a fixed 20 MiB ceiling. Downloads are served as 
 
 | Key | Default | Purpose |
 |---|---|---|
-| `koiHome` | `$KOI_HOME`, then `$HOME/koi` | Root containing `.koi/chat.jsonl`, `.koi/chat.key`, and `.koi/workspace`. |
+| `koiHome` | `$KOI_HOME`, then `$HOME` | Root containing `.koi/chat.jsonl`, `.koi/chat.key`, and `.koi/workspace`. |
 
 ## Interface
 

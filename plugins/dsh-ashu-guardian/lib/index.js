@@ -207,7 +207,7 @@ export function apply(ctx, config = {}) {
       detached: false,
       instrument: false,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: envForKoi(),
+      env: { ...envForKoi(), KOI_HOME },
     });
     let out = '';
     child.stdout?.on('data', (b) => { out += b.toString(); });
@@ -318,7 +318,7 @@ export function apply(ctx, config = {}) {
           encoding: 'utf8',
           timeout: 20000,
           cwd: cfg.cwd || undefined,
-          env: envForKoi(),
+          env: { ...envForKoi(), KOI_HOME },
         });
         // spawnSync 超时/起不来不会抛，只把原因放在 error/signal 里；只看 status 会把 null 当正常
         const fail = r.error?.message ?? (r.signal ? `被信号 ${r.signal} 终止` : '');

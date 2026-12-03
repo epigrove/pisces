@@ -296,7 +296,7 @@ function main() {
       const f = it._from;
       console.log(`  ${p.display} / ${it.type}:`);
       console.log(`    旧: half=${f.half}天 shape=${f.shape ?? '-'} delta=${f.delta ?? '无'} text=${(f.srcText ?? it.text ?? '').slice(0, 30)}`);
-      console.log(`    新: a=${it.a} b=${it.b} delta=${it.delta ?? '无'} face=${it.face ?? it.text ?? '-'}`);
+      console.log(`    新: alpha=${it.alpha} delta=${it.delta ?? '无'} face=${it.face ?? it.text ?? '-'}`);
       shown += 1;
     }
     if (shown >= 5) break;

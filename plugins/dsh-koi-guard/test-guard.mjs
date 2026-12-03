@@ -185,5 +185,26 @@ await check('unknown 工具', mkExec('some_other_tool', {}), '放行');
   rmSync(realBase, { recursive: true, force: true });
 }
 
+// 2026-12-03 二轮评审 P1：白名单根**自身**是外部软链时，读写都必须拒（跟随根会放宽边界）。
+{
+  const B = mkdtempSync(join(tmpdir(), 'koi-guard-rootescape-'));
+  const home = join(B, '.koi');
+  const outside = join(B, 'outside');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(outside, join(home, 'workspace'));
+  let hr;
+  apply({ on: (e, f) => { if (e === 'tools/execute') hr = f; }, get: () => undefined }, { home, allow: ['workspace'] });
+  const rr = await hr({ name: 'read', arguments: { file_path: join(home, 'workspace', 'secret.txt') }, agent: undefined }, next);
+  const gotR = rr?.isError === true ? '拦' : '放行';
+  gotR === '拦' ? pass += 1 : fail += 1;
+  console.log(`${gotR === '拦' ? '✅' : '❌'} ${'白名单根自身软链逃逸 read'.padEnd(34)} ${gotR}${gotR === '拦' ? '' : ' (期望 拦)'}`);
+  const ww = await hr({ name: 'write', arguments: { file_path: join(home, 'workspace', 'n.txt') }, agent: undefined }, next);
+  const gotW = ww?.isError === true ? '拦' : '放行';
+  gotW === '拦' ? pass += 1 : fail += 1;
+  console.log(`${gotW === '拦' ? '✅' : '❌'} ${'白名单根自身软链逃逸 write'.padEnd(34)} ${gotW}${gotW === '拦' ? '' : ' (期望 拦)'}`);
+  rmSync(B, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

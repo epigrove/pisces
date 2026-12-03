@@ -15,8 +15,8 @@
  *   「在**宿主侧**新建一个会话并固定为投递目标」——agent 的消息会进这个会话，
  *   面板显示的是同一条通道的内容。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { loadKey, sign } from 'dsh-koi-chat/lib/sign.js';
@@ -33,6 +33,24 @@ function httpError(statusCode, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
+}
+
+/**
+ * 2026-12-03 二轮评审 P1：下载边界判定。
+ * 原来只做 `abs.startsWith(root + '/')` 字符串前缀：① 不解析 realpath，workspace 内软链
+ * 可读到任意外部文件；② Windows 下 join 产生反斜杠而前缀用 '/'，合法下载也 403。
+ * 改为收窄到 uploads 目录 + realpath + relative() 判边界（跨平台、防软链逃逸）。
+ */
+export function resolveUpload(dataDir, rel) {
+  const root = join(dataDir, 'workspace', 'uploads');
+  const abs = resolve(dataDir, String(rel ?? ''));
+  let realRoot;
+  let realAbs;
+  try { realRoot = realpathSync(root); } catch { return { ok: false, status: 404, reason: 'uploads not ready' }; }
+  try { realAbs = realpathSync(abs); } catch { return { ok: false, status: 404, reason: 'not found' }; }
+  const rp = relative(realRoot, realAbs);
+  if (rp === '' || rp.startsWith('..') || isAbsolute(rp)) return { ok: false, status: 403, reason: 'out of scope' };
+  return { ok: true, abs: realAbs };
 }
 
 export function apply(ctx, config = {}) {
@@ -218,14 +236,12 @@ export function apply(ctx, config = {}) {
         try {
           const url = new URL(q.url, 'http://localhost');
           const rel = String(url.searchParams.get('rel') ?? '');
-          const abs = join(DATA, rel);
-          const root = join(DATA, 'workspace');
-          if (!abs.startsWith(root + '/')) return send(s, 403, { error: 'out of scope' });
-          if (!existsSync(abs)) return send(s, 404, { error: 'not found' });
-          const buf = readFileSync(abs);
+          const checked = resolveUpload(DATA, rel);
+          if (!checked.ok) return send(s, checked.status, { error: checked.reason });
+          const buf = readFileSync(checked.abs);
           s.writeHead(200, {
             'Content-Type': 'application/octet-stream',
-            'Content-Disposition': `attachment; filename="${encodeURIComponent(basename(abs))}"`,
+            'Content-Disposition': `attachment; filename="${encodeURIComponent(basename(checked.abs))}"`,
             'Cache-Control': 'no-store',
           });
           s.end(buf);

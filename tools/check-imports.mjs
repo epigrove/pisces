@@ -33,8 +33,9 @@ function walk(dir, out = []) {
 
 function resolves(fromFile, spec) {
   const base = resolve(dirname(fromFile), spec);
-  const cands = [base, `${base}.js`, `${base}.mjs`, `${base}.json`, join(base, 'index.js'), join(base, 'index.mjs')];
-  return cands.some((c) => existsSync(c));
+  // 2026-12-03 二轮评审 P2：Node ESM 不支持裸目录 import；候选必须是**文件**（目录不算）。
+  const cands = [base, `${base}.js`, `${base}.mjs`, `${base}.json`];
+  return cands.some((c) => { try { return statSync(c).isFile(); } catch { return false; } });
 }
 
 let bad = 0;

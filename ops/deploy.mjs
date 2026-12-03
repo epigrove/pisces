@@ -17,7 +17,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
-const KOI = process.env.KOI_HOME || join(homedir(), 'koi');
+const KOI = process.env.KOI_HOME || homedir(); // 2026-12-03 二轮评审 P1：与插件数据根一致
 const DRY = process.argv.includes('--dry');
 const WITH_LEX = process.argv.includes('--include-lexicon');
 const TS = new Date().toISOString().replace(/[:.]/g, '-');

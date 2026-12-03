@@ -53,13 +53,23 @@ export function apply(ctx, config) {
    * 但 .koi 下实际是 `profile.persona.md` / `profile.core.md` / `lexicon.json` 三个**文件**，
    * 没有 `persona` 和 `lexicon` 目录。默认值等于全指向不存在的位置。
    */
-  // 2026-12-03 review F2：白名单根也要解析到真实路径。
-  // 访问路径经 resolveReal 逐段 realpath，而根原来只 normalize；当 home 含符号链接
-  // （macOS /tmp、软链 home）时，真实访问路径永远落在字面白名单外 → 白名单内正常读写全被拦。
-  // 根与访问路径必须在同一真实路径空间比较。
-  const allow = (config?.allow ?? ['workspace', 'profile.persona.md', 'profile.core.md', 'lexicon.json']).map((d) =>
-    resolveReal(isAbsolute(d) ? normalize(d) : normalize(join(home, d))),
-  );
+  // 2026-12-03 review F2：白名单根解析到真实路径，修复软链 home（macOS /tmp）下全被拦。
+  // 2026-12-03 二轮评审 P1：但不能顺手放宽边界——若白名单根**自身**是软链且指向 home 外，
+  // 跟随它等于把外部目录纳入白名单（main 原本拦）。所以：解析 home 祖先软链以对齐真实路径，
+  // 但相对 home 的根，其真实路径必须仍在 realHome 内；逃逸则弃用该根并告警。
+  const realHome = resolveReal(home);
+  function safeRoot(d) {
+    const literal = isAbsolute(d) ? normalize(d) : normalize(join(home, d));
+    const real = resolveReal(literal);
+    if (!isAbsolute(d) && real !== realHome && !inside(real, realHome)) {
+      console.log(`[koi-guard] 白名单根「${d}」自身软链指向 home 外（${real}），拒绝该根`);
+      return null;
+    }
+    return real;
+  }
+  const allow = (config?.allow ?? ['workspace', 'profile.persona.md', 'profile.core.md', 'lexicon.json'])
+    .map(safeRoot)
+    .filter((x) => x !== null);
 
   /** 显式拒绝：凭据、环境变量、会话、聊天记录 */
   // 2026-11-17 补 chat.key：签名密钥。原来只在 denyFile 之外——
@@ -249,7 +259,7 @@ export function apply(ctx, config) {
         const rawStr = String(raw);
         const rawTarget = isAbsolute(rawStr) ? rawStr : `${cwd}/${rawStr}`;
         const target = normalize(rawTarget);
-        const writable = resolveReal(normalize(join(home, 'workspace')));
+        const writable = safeRoot('workspace');
         /**
          * 2026-11-17 codex review P2：不能只 realpath 目标本身。
          * write 的目标**通常还不存在**，此时 realOrNull 返回 null，会退回字面路径；
@@ -266,6 +276,7 @@ export function apply(ctx, config) {
          * 而内核实际解析到白名单外 → 写规则被绕过（读规则已修，写规则漏了）。
          */
         const real = resolveReal(rawTarget);
+        if (!writable) return { ok: false, why: '可写根不安全（workspace 软链逃逸到 home 外）', hint: 'workspace 根指向 home 外，拒绝写入。' };
         const ok = real === writable || inside(real, writable);
         return ok ? { ok: true } : { ok: false, why: `不在可写范围（只有 workspace）`, hint: `只能在 ${writable} 下写。` };
       },

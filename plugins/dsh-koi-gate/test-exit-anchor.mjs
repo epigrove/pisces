@@ -16,6 +16,9 @@ check('睡了（真退场，建立记录）', guardExit('睡了', a), false);
 check('昨晚睡到天亮才醒', guardExit('昨晚睡到天亮才醒', a), false);
 check('今天睡到天亮自然醒', guardExit('今天睡到天亮自然醒', a), false);
 check('睡到天亮才醒', guardExit('睡到天亮才醒', a), false);
+check('睡了八小时才醒', guardExit('睡了八小时才醒', a), false);
+check('灯关了才敢睡', guardExit('灯关了才敢睡', a), false);
+check('去睡你想得美', guardExit('去睡你想得美', a), false);
 
 // B 组：真正的退场语仍被同日同类去重拦（中间不夹正常句，避免连击清零）。
 const b = 'anchor-true-exit';

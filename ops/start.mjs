@@ -23,7 +23,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(process.env.KOI_HOME || join(here, '..'));
+// 2026-12-03 二轮评审 P1：数据根默认 homedir()，与 guardian/插件的 KOI_HOME||homedir() 一致。
+// 原来默认代码根，会把子进程 KOI_HOME 改成代码根 → 与 relay 读取目录分叉，PID 根也对不上。
+const ROOT = resolve(process.env.KOI_HOME || homedir());
 const DSH_HOME = process.env.KOI_DSH_HOME || join(ROOT, '.dsh-home');
 const WORKDIR = process.env.KOI_WORKDIR || ROOT;
 const PROFILE = process.env.KOI_PROFILE_NAME || 'koi';
@@ -41,11 +43,12 @@ export function isAlive(pid) {
   catch (err) { return err?.code === 'EPERM'; }
 }
 
-/** 极简 dotenv：KEY=VALUE，忽略空行与 # 注释，去掉可选引号。不展开变量。 */
+/** 极简 dotenv：KEY=VALUE，兼容 `export KEY=VALUE`，忽略空行与 # 注释，去掉可选引号。
+ *  契约差异（相对 start.sh 的 shell source）：**不做变量展开**（$VAR/${VAR} 按字面）。 */
 export function parseEnv(text) {
   const out = {};
   for (const line of String(text ?? '').split(/\r?\n/)) {
-    const t = line.trim();
+    const t = line.trim().replace(/^export\s+/, '');
     if (t === '' || t.startsWith('#')) continue;
     const i = t.indexOf('=');
     if (i <= 0) continue;
@@ -119,12 +122,18 @@ function resolveDshBin() {
 function main() {
 const mode = process.argv[2] || '';
 validate();
+// 2026-12-03 二轮评审 P2：与 start.sh 对齐——配了共享 model env 却不存在要 fail-fast，不静默忽略。
+if (process.env.PISCES_SHARED_MODEL_ENV && !existsSync(process.env.PISCES_SHARED_MODEL_ENV)) {
+  die(`PISCES_SHARED_MODEL_ENV 不存在：${process.env.PISCES_SHARED_MODEL_ENV}`);
+}
 loadEnvFile(process.env.PISCES_SHARED_MODEL_ENV);
 loadEnvFile(join(ROOT, '.env'));
 process.env.HOME = ROOT;
 process.env.DSH_HOME = DSH_HOME;
 process.env.KOI_HOME = ROOT;
 const DSH_BIN = resolveDshBin();
+// 2026-12-03 二轮评审 P1：Windows 上 where dsh 常命中 npm 的 dsh.cmd，不经 shell 直接 spawn 会 EINVAL。
+const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN);
 
 if (mode === '--stop') {
   stopAll();
@@ -137,7 +146,7 @@ if (mode === '--stop') {
   mkdirSync(dirname(LOG), { recursive: true });
   const out = openSync(LOG, 'a');
   const child = spawn(DSH_BIN, ['--profile', PROFILE], {
-    cwd: WORKDIR, detached: true, stdio: ['ignore', out, out], env: process.env,
+    cwd: WORKDIR, detached: true, stdio: ['ignore', out, out], env: process.env, shell: USE_SHELL,
   });
   child.unref();
   if (!child.pid) die('后台进程未能创建');
@@ -165,7 +174,7 @@ if (mode === '--stop') {
   process.exit(1);
 } else {
   stopAll();
-  const child = spawn(DSH_BIN, ['--profile', PROFILE], { cwd: WORKDIR, stdio: 'inherit', env: process.env });
+  const child = spawn(DSH_BIN, ['--profile', PROFILE], { cwd: WORKDIR, stdio: 'inherit', env: process.env, shell: USE_SHELL });
   child.on('exit', (code) => process.exit(code ?? 0));
 }
 }
