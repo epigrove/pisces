@@ -15,9 +15,15 @@ process.env.KOI_WORKDIR = D;
 process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch { /* 清不掉不影响结论 */ } });
 
 const MARKER = join(D, 'stopped.txt');
-const SCRIPT = join(D, 'start-fake.sh');
-writeFileSync(SCRIPT, `#!/usr/bin/env bash\nif [ "\${1:-}" = "--stop" ]; then echo stopped > "${MARKER}"; echo "已停止"; fi\n`, 'utf8');
-chmodSync(SCRIPT, 0o755);
+// 2026-12-03 Windows 支持：guardian 在 win32 走 Node 启动器（.mjs），POSIX 走 bash（.sh）。
+const IS_WIN = process.platform === 'win32';
+const SCRIPT = join(D, IS_WIN ? 'start-fake.mjs' : 'start-fake.sh');
+if (IS_WIN) {
+  writeFileSync(SCRIPT, `import { writeFileSync } from 'node:fs';\nif (process.argv[2] === '--stop') { writeFileSync(${JSON.stringify(MARKER)}, 'stopped'); console.log('已停止'); }\n`, 'utf8');
+} else {
+  writeFileSync(SCRIPT, `#!/usr/bin/env bash\nif [ "\${1:-}" = "--stop" ]; then echo stopped > "${MARKER}"; echo "已停止"; fi\n`, 'utf8');
+  chmodSync(SCRIPT, 0o755);
+}
 
 const { apply } = await import('./lib/index.js');
 
@@ -75,7 +81,7 @@ const boot = (cfg) => {
   rmSync(MARKER, { force: true });
   let threw = false;
   try {
-    const { dispose } = boot({ enabled: true, adopt: false, script: join(D, 'nope.sh'), intervalMs: 60000, stopOnDispose: true });
+    const { dispose } = boot({ enabled: true, adopt: false, script: join(D, IS_WIN ? 'nope.mjs' : 'nope.sh'), intervalMs: 60000, stopOnDispose: true });
     dispose();
   } catch { threw = true; /* 脚本不存在时清理也不该抛错 */ }
   ok('脚本不存在时不抛错', !threw);
