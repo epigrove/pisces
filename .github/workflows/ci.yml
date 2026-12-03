@@ -76,6 +76,9 @@ jobs:
           done
           exit $fail
 
+      - name: end-to-end integration check
+        run: node tools/e2e-check.mjs
+
       - name: privacy scan
         env:
           PRIVACY_DENYLIST: ${{ secrets.PRIVACY_DENYLIST }}

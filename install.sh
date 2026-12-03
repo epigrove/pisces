@@ -89,6 +89,14 @@ else
   die "有相对 import 指向不存在的文件（见上）"
 fi
 
+# 端到端集成检查（真实会走的路径：记描述/印象/心情/并发写/注入）
+if node "$REPO/tools/e2e-check.mjs" >/dev/null 2>&1; then
+  ok "端到端集成检查通过"
+else
+  node "$REPO/tools/e2e-check.mjs" | tail -12
+  die "端到端集成检查失败（见上）"
+fi
+
 # 空 catch 违禁品（基线门控：存量豁免，新增即拦）
 if node "$REPO/tools/no-empty-catch.mjs" >/dev/null 2>&1; then
   ok "空 catch 检查通过"

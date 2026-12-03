@@ -115,19 +115,20 @@ console.log('   stats:', JSON.stringify(S2.stats()));
   eq('索引没有固定 .tmp 残留', readdirSync(D).every((f) => !f.endsWith('.tmp')), true);
 }
 {
-if (process.platform === 'win32') {
-  console.log('⏭️ 写失败用例跳过（Windows 不认 POSIX 写位；失败处理由 ubuntu/macos CI 覆盖）');
-} else {
-  chmodSync(D, 0o500);
+  // 2026-12-03 跨平台制造索引写失败：把 stickers.json 换成同名目录（rename 覆盖目录必失败）。
+  const idx = join(D, 'stickers.json');
+  const idxBackup = readFileSync(idx, 'utf8');
+  rmSync(idx, { force: true });
+  mkdirSync(idx);
   let failed;
   try {
     failed = S2.keep({ image: D+'/src/a.jpg', desc:'白猫竖中指' });
   } finally {
-    chmodSync(D, 0o700);
+    rmSync(idx, { recursive: true, force: true });
+    writeFileSync(idx, idxBackup, 'utf8');
   }
   eq('索引写失败时重复收图返回失败', failed.ok, false);
   eq('索引写失败时不冒充“收好了”', failed.message.includes('收好了'), false);
-}
 }
 {
   const F = mkdtempSync(join(tmpdir(), 'koi-sticker-index-fail-'));

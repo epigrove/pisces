@@ -17,7 +17,7 @@
 | pnpm | 负责 workspace 链接；不要手改 `node_modules` |
 | DSH | 插件宿主，可选但实际运行 agent 时必需 |
 
-**Windows**：插件代码与测试已在 windows-latest CI 验证。运维层提供跨平台 Node 启动器 `ops/start.mjs`（detached spawn + PID 文件 + `process.kill(pid,0)` 探活），guardian 在 Windows 上走它；POSIX 仍用 `ops/start.sh`（bash）。`install.sh` 是 bash 脚本，Windows 上在 Git Bash 或 WSL 里跑（CI 即用 Git Bash）。仓库已加 `.gitattributes` 强制 LF 检出，避免 `core.autocrlf` 把脚本/文档转成 CRLF。多数写失败测试已改用跨平台触发（目录↔文件互换），仅 media 共享目录与 sidecar 备份两处仍在 Windows 跳过。原生 Windows 部署建议再做一次真机冒烟（CI 验证的是机制）。
+**Windows**：插件代码与测试已在 windows-latest CI 验证。运维层提供跨平台 Node 启动器 `ops/start.mjs`（detached spawn + PID 文件 + `process.kill(pid,0)` 探活），guardian 在 Windows 上走它；POSIX 仍用 `ops/start.sh`（bash）。`install.sh` 是 bash 脚本，Windows 上在 Git Bash 或 WSL 里跑（CI 即用 Git Bash）。仓库已加 `.gitattributes` 强制 LF 检出，避免 `core.autocrlf` 把脚本/文档转成 CRLF。写失败测试已改用跨平台触发（目录↔文件互换），仅 sidecar 备份失败一处仍在 Windows 跳过（备份名含时间戳/随机数，无法跨平台预判）。原生 Windows 部署建议再做一次真机冒烟（CI 验证的是机制）。
 
 ## 1. 安装前检查
 

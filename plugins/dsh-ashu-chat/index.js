@@ -16,7 +16,7 @@
  *   面板显示的是同一条通道的内容。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { loadKey, sign } from 'dsh-koi-chat/lib/sign.js';
@@ -225,7 +225,7 @@ export function apply(ctx, config = {}) {
           const buf = readFileSync(abs);
           s.writeHead(200, {
             'Content-Type': 'application/octet-stream',
-            'Content-Disposition': `attachment; filename="${encodeURIComponent(abs.split('/').pop())}"`,
+            'Content-Disposition': `attachment; filename="${encodeURIComponent(basename(abs))}"`,
             'Cache-Control': 'no-store',
           });
           s.end(buf);
