@@ -86,16 +86,29 @@ function pidsOf() {
   return [...set];
 }
 
+/**
+ * 2026-12-03 二轮评审 P1：跨平台杀进程。
+ * Windows 上 .cmd 经 shell spawn 时，PID 是 cmd.exe 壳进程，真实 dsh 是孙进程；
+ * process.kill 只杀壳、孙进程存活。用 taskkill /F /T 杀整棵进程树。
+ */
+function killPid(p) {
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/F', '/T', '/PID', String(p)], { timeout: 8000 });
+  } else {
+    try { process.kill(p, 'SIGKILL'); } catch { /* 已退出 */ }
+  }
+}
+
 function stopAll() {
   const pids = pidsOf();
   if (pids.length === 0) { console.log('没有在运行的实例'); return; }
   console.log(`停止旧实例: ${pids.join(' ')}`);
-  for (const p of pids) { try { process.kill(p, 'SIGTERM'); } catch { /* 已退出 */ } }
+  for (const p of pids) killPid(p);
   for (let i = 0; i < 20; i += 1) {
     if (pidsOf().length === 0) { console.log('已停止'); return; }
     spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},300)'], { timeout: 1000 });
   }
-  for (const p of pidsOf()) { try { process.kill(p, 'SIGKILL'); } catch { /* 已退出 */ } }
+  for (const p of pidsOf()) killPid(p);
   console.log('强制停止');
 }
 

@@ -53,7 +53,7 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
     await new Promise((r) => setTimeout(r, 300));
     ok('停止后 PID 不再存活', !isAlive(pid));
   } finally {
-    rmSync(T, { recursive: true, force: true });
+    try { rmSync(T, { recursive: true, force: true }); } catch { /* Windows 句柄释放延迟，清理失败不影响结论 */ }
   }
 }
 
