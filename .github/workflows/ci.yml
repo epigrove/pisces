@@ -2,7 +2,10 @@ name: CI
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -27,6 +30,9 @@ jobs:
 
       - name: no undefined references
         run: node ops/check-undefined-refs.mjs
+
+      - name: relative imports resolve
+        run: node tools/check-imports.mjs
 
       - name: markdown docs style
         run: node tools/markdown-style.mjs --root .

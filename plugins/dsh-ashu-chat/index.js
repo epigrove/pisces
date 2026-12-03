@@ -37,7 +37,9 @@ function httpError(statusCode, message) {
 
 export function apply(ctx, config = {}) {
   // 部署位置走配置 / KOI_HOME；都没有时按「同一台机器上 koi 的家目录」推
-  const KOI = String(config.koiHome || process.env.KOI_HOME || join(homedir(), 'koi'));
+  // 2026-12-03 review F1：兜底改为 homedir()，与 chat 写入的 $HOME/.koi 及其余插件一致。
+  // 原来落 $HOME/koi，未设 KOI_HOME 时面板读不到 chat 写的通道。依赖旧兜底请显式设 KOI_HOME。
+  const KOI = String(config.koiHome || process.env.KOI_HOME || homedir());
   const DATA = join(KOI, '.koi');
   const CHAT = join(DATA, 'chat.jsonl');
   // 她读白名单里有 workspace，所以文件放这里她就能 read 到

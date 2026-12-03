@@ -9,7 +9,7 @@
  */
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { MoodDims } from './mood-dims.js';
-import { weight, stabilityToAlpha, curveForZero, accumulate } from 'dsh-koi-decay';
+import { weight, stabilityToAlpha, curveForZero, accumulate, alphaFromHalfLife } from 'dsh-koi-decay';
 import { resolveKoiDataDir } from 'dsh-pisces-config/ai-config';
 import { dirname, join } from 'node:path';
 
@@ -150,7 +150,7 @@ export function apply(ctx, config) {
   const tunedAt = Number(state?.moodCurveDefaults?.tunedAt);
   const tunedHalf = Number(state?.moodCurveDefaults?.half);
   const defaultAlpha = Number.isFinite(tunedAt) && tunedAt > 0 && Number.isFinite(tunedHalf) && tunedHalf > 0
-    ? Math.log(2) / Math.log(tunedHalf + 1)
+    ? alphaFromHalfLife(tunedHalf) // 2026-12-03 review F10：用共享函数，不再内联重写半衰公式
     : undefined;
   const moodDims = new MoodDims({
     defaultAlpha,

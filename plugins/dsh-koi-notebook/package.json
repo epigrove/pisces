@@ -19,5 +19,8 @@
       "desc": "写长内容（技能/事件/状态），平时不注入，note_open 按需查"
     }
   },
-  "license": "MIT"
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  }
 }

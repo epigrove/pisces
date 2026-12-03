@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 /**
  * koi-guard 测试：只测 fs 规则（路径白名单）
  *
@@ -166,6 +166,24 @@ console.log('\n=== 写规则：符号链接 + .. 穿越（2026-11-26 第二轮 r
 console.log('\n=== 不管的工具 ===');
 await check('bash 不归它管', mkExec('bash', { command: 'ls' }), '放行');
 await check('unknown 工具', mkExec('some_other_tool', {}), '放行');
+
+// 2026-12-03 review F2：白名单根含符号链接时，白名单内访问必须放行（跨平台确定性覆盖）。
+{
+  const realBase = mkdtempSync(join(tmpdir(), 'koi-guard-alias-'));
+  const alias = join(realBase, 'link-home');
+  const realHome = join(realBase, 'real-home', '.koi');
+  mkdirSync(join(realHome, 'workspace'), { recursive: true });
+  symlinkSync(join(realBase, 'real-home'), alias);
+  let ha;
+  apply({ on: (e, f) => { if (e === 'tools/execute') ha = f; }, get: () => undefined },
+    { home: join(alias, '.koi'), allow: ['workspace'] });
+  const viaAlias = join(alias, '.koi', 'workspace', 'a.md');
+  const r = await ha({ name: 'read', arguments: { file_path: viaAlias }, agent: undefined }, next);
+  const got = r?.isError === true ? '拦' : '放行';
+  got === '放行' ? pass += 1 : fail += 1;
+  console.log(`${got === '放行' ? '✅' : '❌'} ${'软链 home 白名单内 read'.padEnd(34)} ${got}${got === '放行' ? '' : ' (期望 放行)'}`);
+  rmSync(realBase, { recursive: true, force: true });
+}
 
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

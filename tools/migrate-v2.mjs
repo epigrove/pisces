@@ -3,8 +3,12 @@
  *
  * 把旧的「指数衰减」数据结构迁到新的「印象曲线」。
  *
- *   旧：weight = 2^(-(Δt/half)^shape)          —— 永远到不了 0
- *   新：weight = a·log_b(x+1) + 1              —— 会真正归零
+ *   旧：weight = 2^(-(Δt/half)^shape)          —— 指数衰减
+ *   新：weight = (Δt+1)^(-alpha)               —— 幂律，永不归零（与 dsh-koi-decay 一致）
+ *
+ * 2026-12-03 review F4：原来产出对数模型 {a,b}（a 为负），现行 decay 把 item.a 当 alpha，
+ * 负 alpha → 权重恒 0、validateCurve 失败。改为直接用 decay 包的 halfToCurve 产出 alpha，
+ * 只在半衰点对齐（shape 不再参与，与脚本「分数本来就会变、只保证半衰点对齐」的约定一致）。
  *
  * 这个脚本只做数据搬运，不改插件代码。
  *
@@ -35,6 +39,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, renameSync, unlinkSync } from 'node:fs';
+import { halfToCurve } from 'dsh-koi-decay';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -97,13 +102,6 @@ function writeTextAtomic(p, text) {
  * @param {number} shape 旧形状参数
  * @returns {{a:number, b:number}}
  */
-export function halfToCurve(half, shape) {
-  const h = Number(half);
-  if (!Number.isFinite(h) || h <= 0) return { a: -0.5, b: 2 };
-  const a = -0.5 / Math.log2(h + 1);
-  return { a: Number(a.toFixed(6)), b: 2 };
-}
-
 // ── 旧结构的半衰期 ──────────────────────────────────────────────
 
 /** 从 entry 里推出旧的 half（天）。没有就用传入的默认值。 */
@@ -137,13 +135,13 @@ function migratePerson(oid, p, curves) {
     if (t.superseded) { stats.skipped.push(`superseded trait: ${p.name}/${t.text}`); continue; }
     if (t.state === 'muted' || t.muted) { stats.skipped.push(`muted trait: ${p.name}/${t.text}`); continue; }
     const half = halfOf(t, traitsCurve.baseDays);
-    const { a, b } = halfToCurve(half, t.shape ?? traitsCurve.shape ?? 1);
+    const { alpha } = halfToCurve(half);
     items.push({
       type: 'desc',
       domain: 'person',
       subject: oid,
       text: String(t.text ?? '').trim(),
-      a, b,
+      alpha,
       at: Number(t.at ?? now),
       // 溯源：迁移前是什么样
       _from: { kind: 'trait', half, shape: t.shape ?? traitsCurve.shape, w0: t.w0, hits: t.hits },
@@ -201,7 +199,7 @@ function migrateThing(key, t, curves) {
     // 2026-11-08 codex review 抓到：直接当天数会慢 24 倍
     const rawHalf = Number(h.half);
     const halfDays = Number.isFinite(rawHalf) && rawHalf > 0 ? rawHalf / 24 : thingsCurve.baseDays;
-    const { a, b } = halfToCurve(halfDays, h.shape);
+    const { alpha } = halfToCurve(halfDays);
     items.push({
       type: 'impression',
       domain: 'thing',
@@ -209,7 +207,7 @@ function migrateThing(key, t, curves) {
       face: key, // 喜恶本身就是「形容」：被叫agent / 被当成猫
       delta: Math.max(-1, Math.min(1, delta)),
       why: String(h.text ?? '').slice(0, 60) || undefined,
-      a, b,
+      alpha,
       at: Number(h.at ?? now),
       _from: { kind: 'thing', halfDays, rawHalf: h.half, delta, srcText: h.text },
     });

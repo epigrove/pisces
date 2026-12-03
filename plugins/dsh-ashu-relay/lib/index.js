@@ -109,7 +109,10 @@ export const name = 'ashu-relay';
 /** 要 agents 才能往会话里塞消息 */
 export const inject = ['agents'];
 
-const KOI_HOME = process.env.KOI_HOME ?? join(homedir(), 'koi');
+// 2026-12-03 review F1：兜底改为 homedir()，与共享 resolveKoiDataDir 及其余插件一致。
+// 原来落 $HOME/koi，未设 KOI_HOME 时与 chat 写入的 $HOME/.koi 对不上 → 投递静默断线。
+// 兼容提示：依赖旧 $HOME/koi 兜底的部署请显式设 KOI_HOME="$HOME/koi"。
+const KOI_HOME = process.env.KOI_HOME ?? homedir();
 /** 对面那个 agent 的名字：部署方配，没配就用包名里的中性词 */
 function peerName() {
   return String(process.env.KOI_PEER_NAME ?? '') || 'koi';

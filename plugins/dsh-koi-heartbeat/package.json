@@ -22,5 +22,8 @@
   },
   "dependencies": {
     "dsh-pisces-config": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

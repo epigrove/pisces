@@ -29,7 +29,10 @@ export const inject = [];
  * 2026-11-12：路径不再写死绝对位置，跟着 KOI_HOME 走
  * （和 dsh-ashu-relay 用同一个约定）。换机器/换用户只改环境变量。
  */
-const KOI_HOME = process.env.KOI_HOME ?? join(homedir(), 'koi');
+// 2026-12-03 review F1：兜底改为 homedir()，与共享 resolveKoiDataDir 及其余插件一致。
+// 原来落 $HOME/koi，未设 KOI_HOME 时与 chat 写入的 $HOME/.koi 对不上 → 投递静默断线。
+// 兼容提示：依赖旧 $HOME/koi 兜底的部署请显式设 KOI_HOME="$HOME/koi"。
+const KOI_HOME = process.env.KOI_HOME ?? homedir();
 const DEFAULT_SCRIPT = `${KOI_HOME}/ops/start.sh`;
 const DEFAULT_CWD = process.env.KOI_WORKDIR ?? join(homedir(), 'workspace');
 const PATTERN = 'dsh --profile koi';

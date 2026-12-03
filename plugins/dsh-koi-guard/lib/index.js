@@ -53,8 +53,12 @@ export function apply(ctx, config) {
    * 但 .koi 下实际是 `profile.persona.md` / `profile.core.md` / `lexicon.json` 三个**文件**，
    * 没有 `persona` 和 `lexicon` 目录。默认值等于全指向不存在的位置。
    */
+  // 2026-12-03 review F2：白名单根也要解析到真实路径。
+  // 访问路径经 resolveReal 逐段 realpath，而根原来只 normalize；当 home 含符号链接
+  // （macOS /tmp、软链 home）时，真实访问路径永远落在字面白名单外 → 白名单内正常读写全被拦。
+  // 根与访问路径必须在同一真实路径空间比较。
   const allow = (config?.allow ?? ['workspace', 'profile.persona.md', 'profile.core.md', 'lexicon.json']).map((d) =>
-    isAbsolute(d) ? normalize(d) : normalize(join(home, d)),
+    resolveReal(isAbsolute(d) ? normalize(d) : normalize(join(home, d))),
   );
 
   /** 显式拒绝：凭据、环境变量、会话、聊天记录 */
@@ -159,9 +163,12 @@ export function apply(ctx, config) {
         return `「${raw}」不在我能读的范围里。`;
       }
     }
-    for (const ps of pairs) {
-      const allInside = ps.every((x) => allow.some((root) => x === root || inside(x, root)));
-      if (allInside) return undefined;
+    // 2026-12-03 review F2：白名单根已是真实路径，放行只看**真实访问路径**是否落在真实根内。
+    // resolveReal 已逐段跟随软链并在真实路径上处理 ..，穿越仍被拦；字面路径不再单独参与放行，
+    // 否则软链 home 下字面路径永远匹配不上真实根（deny 检查仍同时看字面与真实）。
+    for (const rawPath of rawCandidates) {
+      const real = resolveReal(rawPath);
+      if (allow.some((root) => real === root || inside(real, root))) return undefined;
     }
     return `只能读 ${allow.join('、')} 下面的文件。`;
   }
@@ -239,7 +246,7 @@ export function apply(ctx, config) {
         const rawStr = String(raw);
         const rawTarget = isAbsolute(rawStr) ? rawStr : `${cwd}/${rawStr}`;
         const target = normalize(rawTarget);
-        const writable = normalize(join(home, 'workspace'));
+        const writable = resolveReal(normalize(join(home, 'workspace')));
         /**
          * 2026-11-17 codex review P2：不能只 realpath 目标本身。
          * write 的目标**通常还不存在**，此时 realOrNull 返回 null，会退回字面路径；

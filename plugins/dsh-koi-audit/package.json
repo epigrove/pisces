@@ -23,5 +23,8 @@
   "dependencies": {
     "dsh-pisces-config": "workspace:*",
     "dsh-koi-gate": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

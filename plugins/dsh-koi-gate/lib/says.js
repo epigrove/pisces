@@ -2,7 +2,7 @@
  * 出口判定的 **host 层**（原 dsh-koi-says，2026-11-24 并入 dsh-koi-gate）。
  *
  * 分工：
- *   lib/rules/*.mjs → 纯规则（什么算底稿/静默词/退场），零 IO，可单测
+ *   lib/*.mjs → 纯规则（什么算底稿/静默词/退场），零 IO，可单测
  *   本文件          → 规则 + koi 的约定（白名单文件、状态文件、KOI_HOME）
  *
  * 为什么不把这两件事混在一起：
@@ -10,7 +10,7 @@
  *   混在一起以后，想复用规则就得连 koi 的目录结构一起搬。
  *
  * 通道侧用法（一行）：
- *   import { allow } from 'dsh-koi-says';
+ *   import { allow } from 'dsh-koi-gate';
  *   if (allow(text, { target }).drop) return;   // 不发，也不补一句替它
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -80,7 +80,7 @@ setWhitelistLoader(whitelist);
  * @param {string} [opts.target] 目标（群/会话 id），用于退场与状态去重
  * @param {boolean} [opts.statusDedup=true]
  * @returns {{drop:boolean, reason:string}}
- *   reason ∈ '' | 'silence' | 'aside' | 'leak' | 'exit' | 'status'
+ *   reason ∈ '' | 'silence' | 'exit'（aside/leak/status 已删，见下）
  */
 export function allow(text, opts = {}) {
   const t = String(text ?? '');

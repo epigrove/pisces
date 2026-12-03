@@ -18,5 +18,8 @@
   },
   "dependencies": {
     "dsh-koi-chat": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
