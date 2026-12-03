@@ -25,7 +25,7 @@ import { join } from 'node:path';
 import { SILENCE_TOKEN } from './silence.mjs';
 import { allow as allowImpl } from './says.js';
 import { installSelftalk, markOutgoing, setHeardAppender } from './selftalk-gate.mjs';
-import { pendingHeard, markHeardConsumed, renderHeard } from './heard.mjs';
+import { pendingHeard, markHeardConsumed, renderHeard, heardMissedCount } from './heard.mjs';
 
 // ── 纯规则（原 dsh-koi-rules 的公共面） ─────────────────
 export { isPureAside } from './aside.mjs';
@@ -435,7 +435,7 @@ export function apply(ctx, config = {}) {
     const pending = pendingHeard({ gid, limit });
     if (pending.length === 0) return { block: '', commit: () => {} };
     return {
-      block: renderHeard(pending),
+      block: renderHeard(pending, { missed: heardMissedCount(gid) }),
       commit: () => markHeardConsumed(gid, pending),
     };
   });

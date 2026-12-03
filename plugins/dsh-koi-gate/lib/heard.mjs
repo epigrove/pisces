@@ -19,6 +19,7 @@ const HOME = process.env.KOI_HOME ?? homedir();
 const DIR = join(HOME, '.koi');
 const FILE = join(DIR, 'heard.jsonl');
 const CURSOR = join(DIR, 'heard.cursor.json');
+const COUNT_FILE = join(DIR, 'heard.count.json');
 const MAX_LINES = 400;
 /** 每个群只保留最近 3 条——阿鲤定的（她只要最近 3 条背景，不要几百 token）。 */
 const KEEP_PER_GROUP = 3;
@@ -26,6 +27,22 @@ const KEEP_PER_GROUP = 3;
 export const HEARD_MARKER = '【你没接的话·仅本轮】';
 /** 同一个人同一句在 15 秒内只记一次：连发刷屏不该把缓冲塞满 */
 const DEDUPE_MS = 15_000;
+
+function readCounts() {
+  try { return JSON.parse(readFileSync(COUNT_FILE, 'utf8')) ?? {}; } catch { return {}; }
+}
+function writeCounts(counts) {
+  try {
+    ensureDir();
+    const tmp = `${COUNT_FILE}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(counts), 'utf8');
+    renameSync(tmp, COUNT_FILE);
+  } catch { /* 计数写不进只影响那一行提示，不影响门控 */ }
+}
+/** 这一批（自上次注入以来）进了多少条没叫醒的消息。 */
+export function heardMissedCount(gid) {
+  return Number(readCounts()[String(gid ?? '')] ?? 0);
+}
 
 function ensureDir() {
   try { mkdirSync(DIR, { recursive: true }); } catch { /* 目录在就行 */ }
@@ -77,6 +94,9 @@ export function recordHeard(entry) {
     writeFileSync(tmp, lines.length === 0 ? '' : `${lines.join('\n')}\n`, 'utf8');
     renameSync(tmp, FILE);
     // 稳定序号：同毫秒的两条也能区分，游标不会把「同一毫秒里没轮到的」一起吞掉
+    const counts = readCounts();
+    counts[String(gid)] = Number(counts[String(gid)] ?? 0) + 1;
+    writeCounts(counts);
     appendFileSync(FILE, `${JSON.stringify({ n: nextSeq, t, gid, name: String(entry?.name ?? ''), oid: String(entry?.oid ?? ''), text: text.slice(0, 200) })}\n`, 'utf8');
   } catch (err) {
     console.log(`[gate/heard] 缓冲写入失败（不影响门控）：${err instanceof Error ? err.message : String(err)}`);
@@ -137,10 +157,13 @@ export function markHeardConsumed(gid, entries) {
   const cursors = readCursor();
   cursors[String(gid)] = at;
   writeCursor(cursors);
+  const counts = readCounts();
+  counts[String(gid)] = 0;
+  writeCounts(counts);
 }
 
 /** 渲染成注入块。空列表返回空串。格式：时间 谁：正文（阿鲤要的，别加 @谁 标注）。 */
-export function renderHeard(entries) {
+export function renderHeard(entries, { missed = 0 } = {}) {
   const list = Array.isArray(entries) ? entries : [];
   if (list.length === 0) return '';
   const p2 = (n) => String(n).padStart(2, '0');
@@ -149,8 +172,17 @@ export function renderHeard(entries) {
     const hh = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
     return `- ${hh} ${String(x.name ?? '群友')}：${String(x.text ?? '')}`;
   });
+  /**
+   * 2026-12-03（阿鲤提的）：她要知道自己漏了多少，但不要全文。
+   * 计数必须放在**标题行**里：正文行格式 `- HH:MM 谁：正文` 是 memory 剥离器的判据，
+   * 多插一行会破坏「严格尾部结构」的识别。
+   */
+  const n = Number.isFinite(Number(missed)) ? Math.max(0, Math.floor(Number(missed))) : 0;
+  const gap = n > list.length
+    ? `；上一批之后群里还有 ${n} 条没叫醒你，这里只补最近 ${list.length} 条，其余 ${n - list.length} 条不会补（@ 你的消息都会单独叫醒你）`
+    : n === list.length && n > 0 ? `；上一批之后新增 ${n} 条，都在这里了` : '';
   return [
-    `${HEARD_MARKER}（这几条没叫醒你；只是背景，不是要你回，回不回你自己看）`,
+    `${HEARD_MARKER}（这几条没叫醒你；只是背景，不是要你回，回不回你自己看${gap}）`,
     ...lines,
   ].join('\n');
 }

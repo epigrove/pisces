@@ -140,5 +140,24 @@ const gate = createGate({ use: () => {} }, ctx, {});
   ok('下游失败时旁听没被消费', heard.pendingHeard({ gid: G, limit: 5 }).some((x) => x.text === '失败前的旁听'));
 }
 
+// ── 漏了多少：标题行给计数，不补全文 ─────────────────────
+{
+  const G = 'MISSCOUNT0000000000000000000000AA';
+  const gate4 = createGate({ use: () => {} }, ctx, {});
+  // 先塞 5 条不叫醒的（第 5 条把最旧的挤掉，缓冲只留 3 条）
+  for (let i = 1; i <= 5; i += 1) {
+    await inbound(gate4, { kind: 'group', groupOpenid: G, content: `第 ${i} 条背景`, senderName: '某甲', senderId: 'A' });
+  }
+  const r = await inbound(gate4, {
+    kind: 'group', groupOpenid: G, content: '测试agent 你来看', senderName: '某乙',
+    mentions: [{ is_you: true, user_openid: 'SELF' }],
+  });
+  const content = String(r.message.content ?? '');
+  ok('标题行报出丢掉的条数', content.includes('还有 5 条没叫醒你'), content.slice(0, 240));
+  ok('明说其余不会补', content.includes('不会补'), content.slice(0, 240));
+  ok('只给最近 3 条正文', content.includes('第 3 条背景') && content.includes('第 5 条背景') && !content.includes('第 1 条背景'), content.slice(0, 240));
+  ok('补完计数清零', heard.heardMissedCount(G) === 0);
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);
