@@ -18,6 +18,8 @@ and connect a channel plugin.
 | pnpm | Handles workspace linking; do not edit `node_modules` by hand |
 | DSH | Plugin host; optional, but required to actually run an agent |
 
+**Windows**: plugin code and tests are verified on windows-latest CI. `install.sh` and `ops/*.sh` are bash scripts; run them under Git Bash or WSL on Windows (CI uses Git Bash). The repo ships `.gitattributes` forcing LF checkout so Windows `core.autocrlf` does not turn scripts/docs into CRLF. A few tests that simulate write failures via POSIX write bits (chmod) are skipped on Windows; the failure-handling code itself is cross-platform and covered by ubuntu/macos CI.
+
 ## 1. Check before installation
 
 ```bash

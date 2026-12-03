@@ -17,6 +17,8 @@
 | pnpm | 负责 workspace 链接；不要手改 `node_modules` |
 | DSH | 插件宿主，可选但实际运行 agent 时必需 |
 
+**Windows**：插件代码与测试已在 windows-latest CI 验证。`install.sh` 与 `ops/*.sh` 是 bash 脚本，Windows 上请在 Git Bash 或 WSL 里跑（CI 即用 Git Bash）。仓库已加 `.gitattributes` 强制 LF 检出，避免 Windows 的 `core.autocrlf` 把脚本和文档转成 CRLF。少数靠 POSIX 写位（chmod）制造写失败的测试在 Windows 上跳过——失败处理代码本身跨平台，由 ubuntu/macos CI 覆盖。
+
 ## 1. 安装前检查
 
 ```bash
