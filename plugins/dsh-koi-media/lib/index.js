@@ -12,7 +12,7 @@ import { extname } from 'node:path';
 import { isHumanSource, koiModel, resolveKoiDataDir } from 'dsh-pisces-config/ai-config';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 
@@ -76,7 +76,7 @@ export function imagePathsOf(text) {
   let m;
   while ((m = re.exec(String(text ?? ''))) !== null) {
     const p = m[1].trim().replace(/^["'「『]+/, '').replace(/["'」』）)。，,]+$/, '').trim();
-    if (p.startsWith('/') && !out.includes(p)) out.push(p);
+    if (isAbsolute(p) && !out.includes(p)) out.push(p);
   }
   return out;
 }
@@ -226,7 +226,7 @@ export function apply(ctx, config = {}) {
         }
         let ref;
         try {
-          ref = await attachments.saveImage({ data: bytes, mediaType: mime, name: abs.split('/').pop() });
+          ref = await attachments.saveImage({ data: bytes, mediaType: mime, name: basename(abs) });
         } catch (err) {
           bumpVision('admit');
           return `（这张图存不进识图：${err instanceof Error ? err.message : String(err)}）`;

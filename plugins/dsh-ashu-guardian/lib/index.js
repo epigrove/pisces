@@ -17,6 +17,9 @@
  *   `killOnDispose` 是旧开关，只杀直接子进程（daemon 已 setsid，实际杀不到她）
  */
 import { spawn, execFile, spawnSync } from 'node:child_process';
+
+// 2026-12-03 Windows 支持：Windows 无 /bin/bash，用 PATH 里的 bash（Git Bash）。
+const BASH = process.platform === 'win32' ? 'bash' : '/bin/bash';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -179,7 +182,7 @@ export function apply(ctx, config = {}) {
     }
     lastStart = Date.now();
     // 启动器自己会 nohup/setsid 起后台进程；这里只需要等它把命令发出去
-    child = spawn('/bin/bash', [cfg.script, '--daemon'], {
+    child = spawn(BASH, [cfg.script, '--daemon'], {
       cwd: cfg.cwd,
       detached: false,
       instrument: false,
@@ -291,7 +294,7 @@ export function apply(ctx, config = {}) {
      */
     if (cfg.stopOnDispose && String(cfg.script ?? '').trim() !== '') {
       try {
-        const r = spawnSync('/bin/bash', [cfg.script, '--stop'], {
+        const r = spawnSync(BASH, [cfg.script, '--stop'], {
           encoding: 'utf8',
           timeout: 20000,
           cwd: cfg.cwd || undefined,

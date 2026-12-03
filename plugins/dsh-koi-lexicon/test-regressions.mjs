@@ -229,6 +229,9 @@ console.log('\n=== 原子写与写失败 ===');
   ok('原子写通过 rename 替换文件', statSync(file).ino !== beforeIno);
   ok('原子写不残留固定临时文件', readdirSync(A).every((f) => !f.endsWith('.tmp')));
 
+if (process.platform === 'win32') {
+  console.log('⏭️ 写失败用例跳过（Windows 不认 POSIX 写位；失败处理由 ubuntu/macos CI 覆盖）');
+} else {
   const F = mkdtempSync(join(tmpdir(), 'koi-lexicon-writefail-'));
   writeFileSync(join(F, 'lexicon.json'), JSON.stringify(baseState()), 'utf8');
   const failBoot = boot(F, true);
@@ -246,6 +249,7 @@ console.log('\n=== 原子写与写失败 ===');
   ok('写失败不再回复“记住了”', !failedMsg.startsWith('记住了') && failedMsg.includes('没记下'), failedMsg);
   rmSync(A, { recursive: true, force: true });
   rmSync(F, { recursive: true, force: true });
+}
 }
 
 console.log('\n=== recall 侧车失败隔离 ===');

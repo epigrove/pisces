@@ -56,6 +56,9 @@ eq('重载后还在', m2.current().length, 3);
   eq('原子保存通过 rename 替换文件', statSync(file).ino !== beforeIno, true);
   eq('原子保存不残留固定 .tmp', readdirSync(D).every((f) => !f.endsWith('.tmp')), true);
 
+if (process.platform === 'win32') {
+  console.log('⏭️ 写失败用例跳过（Windows 不认 POSIX 写位；失败处理由 ubuntu/macos CI 覆盖）');
+} else {
   const F = mkdtempSync(join(tmpdir(), 'koi-test-md-writefail-'));
   const failing = new MoodDims({ dir: F });
   eq('写失败前先建立可写索引', failing.add({ mood: '平静', delta: 0.2 }).ok, true);
@@ -70,6 +73,7 @@ eq('重载后还在', m2.current().length, 3);
   eq('多维心情写失败消息不冒充记下', failed.message.includes('没记下'), true);
   eq('多维心情写失败不改内存状态', failing.data['烦躁'] === undefined, true);
   rmSync(F, { recursive: true, force: true });
+}
 }
 
 // ── 外部给的默认衰减（M3，2026-11-24）──────────────────────
