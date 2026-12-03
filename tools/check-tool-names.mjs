@@ -20,6 +20,13 @@ const ROOT = (process.env.KOI_HOME ?? homedir());
 const PLUGINS = join(ROOT, 'plugins');
 const PROMPT = join(ROOT, '.dsh-home/profiles/koi/cordis.patch.yml');
 
+// 2026-12-03 review F6：这是运行期工具，需要部署布局（$KOI_HOME/plugins 与
+// .dsh-home/profiles/koi/cordis.patch.yml）。仓库/CI 里没有部署，优雅跳过而非崩溃。
+if (!existsSync(PLUGINS) || !existsSync(PROMPT)) {
+  console.log('❔ 未找到部署布局，跳过（本工具在部署机上跑；仓库静态检查见 no-empty-catch / check-imports）。');
+  process.exit(0);
+}
+
 /** 我们注册的工具 */
 const registered = new Set();
 for (const dir of readdirSync(PLUGINS)) {

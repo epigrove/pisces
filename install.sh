@@ -89,6 +89,14 @@ else
   die "有相对 import 指向不存在的文件（见上）"
 fi
 
+# 空 catch 违禁品（基线门控：存量豁免，新增即拦）
+if node "$REPO/tools/no-empty-catch.mjs" >/dev/null 2>&1; then
+  ok "空 catch 检查通过"
+else
+  node "$REPO/tools/no-empty-catch.mjs" | tail -12
+  die "有新的空 catch 违禁品（见上）"
+fi
+
 # 文档规范（成对的中英文件、切换行位置/格式、代码围栏、标题层级、链接）
 if node "$REPO/tools/markdown-style.mjs" --root "$REPO" >/dev/null 2>&1; then
   ok "Markdown 规范检查通过"

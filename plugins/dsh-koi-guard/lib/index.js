@@ -35,7 +35,7 @@
  */
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, normalize, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve } from 'node:path';
 
 export const name = 'koi-guard';
 export const inject = ['tools'];
@@ -64,8 +64,8 @@ export function apply(ctx, config) {
   /** 显式拒绝：凭据、环境变量、会话、聊天记录 */
   // 2026-11-17 补 chat.key：签名密钥。原来只在 denyFile 之外——
   // 一旦把 .koi 整个放开读，就能拿到密钥并伪造消息。
-  const denyFile = /(^|\/)(\.env|\.credentials\.yaml|chat\.jsonl|chat\.key)$/i;
-  const denyDir = /(^|\/)(sessions|storages)(\/|$)/i;
+  const denyFile = /(^|[\\/])(\.env|\.credentials\.yaml|chat\.jsonl|chat\.key)$/i;
+  const denyDir = /(^|[\\/])(sessions|storages)([\\/]|$)/i;
 
   function inside(p, root) {
     const rel = relative(root, p);
@@ -115,13 +115,16 @@ export function apply(ctx, config) {
    * 这里自己走一遍：每段都先 realpath（跟随软链），`..` 作用在**已解析的真实路径**上。
    */
   function resolveReal(p) {
-    const abs = isAbsolute(p) ? p : `${base}/${p}`;
-    const parts = abs.split('/').filter((x) => x !== '');
-    let cur = '/';
-    for (const seg of parts) {
+    // 2026-12-03 Windows 支持：用 path.parse 取根（POSIX '/'，Windows 'C:\' 或 UNC），
+    // 段分隔同时认 / 与 \，逐段 realpath。不再硬编 '/'，跨平台一致。
+    const abs = isAbsolute(p) ? p : resolve(base, p);
+    const { root } = parse(abs);
+    let cur = root;
+    const rest = abs.slice(root.length);
+    for (const seg of rest.split(/[\\/]/).filter((x) => x !== '')) {
       if (seg === '.') continue;
       if (seg === '..') { cur = dirname(cur); continue; }
-      const next = cur === '/' ? `/${seg}` : `${cur}/${seg}`;
+      const next = join(cur, seg);
       try {
         cur = realpathSync(next);
       } catch {

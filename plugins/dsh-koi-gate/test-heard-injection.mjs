@@ -135,7 +135,7 @@ const gate = createGate({ use: () => {} }, ctx, {});
   let threw = false;
   try {
     await gate3({ message: msg, state: {}, stop: () => {} }, async () => { throw new Error('下游拒绝'); });
-  } catch { threw = true; }
+  } catch { threw = true; /* 下游抛错在此接住并记标志，供下方断言 */ }
   ok('下游失败时抛出', threw === true);
   ok('下游失败时旁听没被消费', heard.pendingHeard({ gid: G, limit: 5 }).some((x) => x.text === '失败前的旁听'));
 }

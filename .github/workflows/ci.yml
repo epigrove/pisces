@@ -1,10 +1,13 @@
 name: CI
 on: [push, pull_request]
+defaults:
+  run:
+    shell: bash
 jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +36,9 @@ jobs:
 
       - name: relative imports resolve
         run: node tools/check-imports.mjs
+
+      - name: no empty catch (baseline-gated)
+        run: node tools/no-empty-catch.mjs
 
       - name: markdown docs style
         run: node tools/markdown-style.mjs --root .
