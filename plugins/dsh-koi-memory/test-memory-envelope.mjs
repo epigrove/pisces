@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { MemoryLayer } from './lib/layers.js';
 import { checkLedger, readRefreshAudit } from 'dsh-koi-decay/sidecar';
 let p=0,f=0; const ok=(n,c)=>{c?p++:f++;console.log(`${c?'✅':'❌'} ${n}`);};
-const D=mkdtempSync(join(tmpdir(),'koi-mem-env-')); process.on('exit',()=>{try{rmSync(D,{recursive:true,force:true});}catch{}});
+const D=mkdtempSync(join(tmpdir(),'koi-mem-env-')); process.on('exit',()=>{try{rmSync(D,{recursive:true,force:true});}catch{ /* 兜底忽略：清理失败不影响主流程 */ }});
 const DAY=86400000, now=Date.now();
 
 // 新写入 = 信封 + 三字段

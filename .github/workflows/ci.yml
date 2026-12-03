@@ -48,7 +48,7 @@ jobs:
       - name: all package tests
         run: |
           fail=0
-          for t in plugins/*/test-*.mjs ops/test-*.mjs; do
+          for t in plugins/*/test-*.mjs ops/test-*.mjs tools/test-*.mjs; do
             [ -f "$t" ] || continue
             echo "=== $t"
             node "$t" || fail=1

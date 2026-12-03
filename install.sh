@@ -111,7 +111,7 @@ info "4/4 跑测试"
 TOTAL=0
 FAILED=0
 CRASHED=0
-for t in "$REPO"/plugins/*/test-*.mjs "$REPO"/ops/test-*.mjs; do
+for t in "$REPO"/plugins/*/test-*.mjs "$REPO"/ops/test-*.mjs "$REPO"/tools/test-*.mjs; do
   [ -f "$t" ] || continue
   # 2026-11-26 修「假绿」：原来只取最后一行文本、不看退出码。
   # 测试在打印汇总**之前**崩掉时，通过/失败两个数都解析不出来，于是被算成"没有失败"，

@@ -8,7 +8,8 @@
     ".": "./lib/index.js"
   },
   "dependencies": {
-    "dsh-koi-decay": "workspace:*"
+    "dsh-koi-decay": "workspace:*",
+    "dsh-pisces-config": "workspace:*"
   },
   "license": "MIT",
   "dsh": {

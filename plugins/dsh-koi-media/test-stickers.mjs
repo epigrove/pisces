@@ -17,7 +17,7 @@ import {
 // 2026-11-13 review：原来写死 /tmp/stickertest，并发跑会互删。
 const D = mkdtempSync(join(tmpdir(), 'koi-test-sticker-'));
 mkdirSync(D + '/src', { recursive: true });
-process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch {} });
+process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch { /* 兜底忽略：清理/读取失败不影响主流程 */ } });
 
 // 造假图
 writeFileSync(D+'/src/a.jpg', Buffer.from([0xff,0xd8,0xff,0xe0,1,2,3]));
@@ -130,23 +130,22 @@ if (process.platform === 'win32') {
 }
 }
 {
-if (process.platform === 'win32') {
-  console.log('⏭️ 写失败用例跳过（Windows 不认 POSIX 写位；失败处理由 ubuntu/macos CI 覆盖）');
-} else {
   const F = mkdtempSync(join(tmpdir(), 'koi-sticker-index-fail-'));
   mkdirSync(join(F, 'media'), { recursive: true });
   const failStore = new StickerStore({ dir: F, mediaRoot: join(D, 'src') });
-  chmodSync(F, 0o500);
+  // 2026-12-03 跨平台制造写失败：目录换成同名文件（Windows 不认 POSIX 写位）。
+  rmSync(F, { recursive: true, force: true });
+  writeFileSync(F, 'not-a-dir');
   let failed;
   try {
     failed = failStore.keep({ image: D+'/src/b.jpg', desc:'新图但索引写失败' });
   } finally {
-    chmodSync(F, 0o700);
+    rmSync(F, { force: true });
+    mkdirSync(F, { recursive: true });
   }
   eq('索引写失败时新收图返回失败', failed.ok, false);
   eq('索引写失败时新收图不冒充“收好了”', failed.message.includes('收好了'), false);
   rmSync(F, { recursive: true, force: true });
-}
 }
 
 console.log('=== 数据目录 ===');

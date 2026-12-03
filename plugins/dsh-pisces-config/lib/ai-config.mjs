@@ -39,6 +39,15 @@ export function resolveKoiDataDir({ dir, koiHome, home } = {}) {
   return resolve(homeDir, '.koi');
 }
 
+/**
+ * 2026-12-03 review F10：共享的原始配置读口。
+ * selftalk-gate / relay 原来各自手拼路径直读 ashu-config.json，是第二真相源；
+ * 统一走这里（经 resolveKoiDataDir 解析目录），与其余插件一致。
+ */
+export function readKoiConfig() {
+  return readOverride();
+}
+
 function readOverride() {
   const p = join(resolveKoiDataDir(), 'ashu-config.json');
   if (!existsSync(p)) return {};

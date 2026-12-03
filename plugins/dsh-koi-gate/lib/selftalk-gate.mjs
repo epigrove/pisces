@@ -23,6 +23,7 @@
  */
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { readKoiConfig, resolveKoiDataDir } from 'dsh-pisces-config/ai-config';
 import { join } from 'node:path';
 import { markImage, markNamed } from './turn-state.mjs';
 import { personKeyOf } from 'dsh-koi-decay';
@@ -88,7 +89,7 @@ export function installSelftalk(bot, ctx, config) {
 
   const naming = (() => {
     try {
-      const raw = JSON.parse(readFileSync(join(process.env.KOI_HOME ?? homedir(), '.koi', 'ashu-config.json'), 'utf8'));
+      const raw = readKoiConfig();
       return raw?.naming ?? {};
     } catch {
       return {};
@@ -109,7 +110,7 @@ export function installSelftalk(bot, ctx, config) {
   const RIVAL = RIVAL_ALIASES.length > 0 ? new RegExp(RIVAL_ALIASES.map((v) => escapeRegExp(v.trim())).join('|'), 'i') : null;
 
   /** 身份卡：openid 前 8 位 → 名字，10 分钟缓存一次（读不到就空，不影响判定） */
-  const LEXICON = `${process.env.KOI_HOME ?? homedir()}/.koi/lexicon.json`;
+  const LEXICON = join(resolveKoiDataDir(), 'lexicon.json');
   let peopleCache = {};
   let peopleAt = 0;
   function peopleOf() {

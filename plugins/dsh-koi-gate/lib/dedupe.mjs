@@ -38,7 +38,7 @@ export function allowOnce(file, category, now = Date.now(), windowMs = 24 * 3600
   try {
     store = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   } catch {
-    store = {};
+    store = {}; /* 状态读不到就当空重建 */
   }
   const last = Number(store[category] ?? 0);
   if (now - last < windowMs) {

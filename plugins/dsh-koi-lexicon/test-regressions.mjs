@@ -61,7 +61,7 @@ const baseState = () => ({
 });
 
 const D = mkdtempSync(join(tmpdir(), 'koi-lexicon-reg-'));
-process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch {} });
+process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch { /* 兜底忽略：清理/读取失败不影响主流程 */ } });
 writeFileSync(join(D, 'lexicon.json'), JSON.stringify(baseState()), 'utf8');
 const { tools, promptHandlers } = boot(D);
 
@@ -229,13 +229,12 @@ console.log('\n=== 原子写与写失败 ===');
   ok('原子写通过 rename 替换文件', statSync(file).ino !== beforeIno);
   ok('原子写不残留固定临时文件', readdirSync(A).every((f) => !f.endsWith('.tmp')));
 
-if (process.platform === 'win32') {
-  console.log('⏭️ 写失败用例跳过（Windows 不认 POSIX 写位；失败处理由 ubuntu/macos CI 覆盖）');
-} else {
   const F = mkdtempSync(join(tmpdir(), 'koi-lexicon-writefail-'));
   writeFileSync(join(F, 'lexicon.json'), JSON.stringify(baseState()), 'utf8');
   const failBoot = boot(F, true);
-  chmodSync(F, 0o500);
+  // 2026-12-03 跨平台制造写失败：把 lexicon.json 换成同名目录（写回 EISDIR，Windows 同样失败）。
+  rmSync(join(F, 'lexicon.json'), { force: true });
+  mkdirSync(join(F, 'lexicon.json'));
   let failedMsg = '';
   try {
     failedMsg = await failBoot.tools.remember_person.execute({
@@ -244,12 +243,12 @@ if (process.platform === 'win32') {
       trait: '不该假成功',
     });
   } finally {
-    chmodSync(F, 0o700);
+    rmSync(join(F, 'lexicon.json'), { recursive: true, force: true });
+    writeFileSync(join(F, 'lexicon.json'), JSON.stringify(baseState()), 'utf8');
   }
   ok('写失败不再回复“记住了”', !failedMsg.startsWith('记住了') && failedMsg.includes('没记下'), failedMsg);
   rmSync(A, { recursive: true, force: true });
   rmSync(F, { recursive: true, force: true });
-}
 }
 
 console.log('\n=== recall 侧车失败隔离 ===');

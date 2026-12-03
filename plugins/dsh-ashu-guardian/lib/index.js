@@ -58,6 +58,18 @@ const PATTERN = 'dsh --profile koi';
 let log = (msg) => console.log(`[ashu-guardian] ${msg}`);
 
 function koiPids() {
+  // 2026-12-03 Windows 支持：Windows 无 pgrep，读启动器（ops/start.mjs）写的 PID 文件，
+  // 用 process.kill(pid, 0) 跨平台探活。POSIX 仍走下面的 pgrep，行为不变。
+  if (process.platform === 'win32') {
+    try {
+      const pid = Number(readFileSync(join(KOI_HOME, 'koi.pid'), 'utf8').trim());
+      if (Number.isFinite(pid) && pid > 0) {
+        try { process.kill(pid, 0); return Promise.resolve([pid]); }
+        catch (e) { return Promise.resolve(e?.code === 'EPERM' ? [pid] : []); }
+      }
+    } catch { /* 无 PID 文件 = 没在跑 */ }
+    return Promise.resolve([]);
+  }
   return new Promise((resolve) => {
     execFile('pgrep', ['-af', PATTERN], { timeout: 5000 }, (err, stdout) => {
       // 2026-11-08 **修危险 bug**（codex 审计）：
@@ -132,6 +144,14 @@ export function apply(ctx, config = {}) {
     allowStale: config.allowStale === true,
   };
 
+  // 2026-12-03 Windows 支持：win32 用跨平台 Node 启动器 ops/start.mjs（detached spawn + PID 文件），
+  // POSIX 仍用 bash + start.sh，行为不变。启动器路径取 cfg.script 的 .sh→.mjs 同名文件。
+  const IS_WIN = process.platform === 'win32';
+  const scriptMjs = String(cfg.script ?? '').replace(/\.sh$/, '.mjs');
+  const launcherPath = IS_WIN ? scriptMjs : cfg.script;
+  const launcherCmd = IS_WIN ? process.execPath : BASH;
+  const launcherArgs = (mode) => (IS_WIN ? [scriptMjs, mode] : [cfg.script, mode]);
+
   if (!cfg.enabled) {
     log('已禁用（config.enabled=false）');
     return;
@@ -165,8 +185,8 @@ export function apply(ctx, config = {}) {
   function start(apiSynced) {
     if (!cfg.adopt) return false;
     if (Date.now() - lastStart < START_COOLDOWN_MS) return;
-    if (!existsSync(cfg.script)) {
-      log(`启动脚本不存在：${cfg.script}`);
+    if (!existsSync(launcherPath)) {
+      log(`启动脚本不存在：${launcherPath}`);
       return false;
     }
     // 拉起之前先把 API 配置同步过去，保证她起来用的就是ashu的
@@ -182,7 +202,7 @@ export function apply(ctx, config = {}) {
     }
     lastStart = Date.now();
     // 启动器自己会 nohup/setsid 起后台进程；这里只需要等它把命令发出去
-    child = spawn(BASH, [cfg.script, '--daemon'], {
+    child = spawn(launcherCmd, launcherArgs('--daemon'), {
       cwd: cfg.cwd,
       detached: false,
       instrument: false,
@@ -294,7 +314,7 @@ export function apply(ctx, config = {}) {
      */
     if (cfg.stopOnDispose && String(cfg.script ?? '').trim() !== '') {
       try {
-        const r = spawnSync(BASH, [cfg.script, '--stop'], {
+        const r = spawnSync(launcherCmd, launcherArgs('--stop'), {
           encoding: 'utf8',
           timeout: 20000,
           cwd: cfg.cwd || undefined,

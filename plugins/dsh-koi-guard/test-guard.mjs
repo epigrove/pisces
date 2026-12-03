@@ -65,7 +65,7 @@ console.log('\n=== fs 规则：符号链接穿越 ===');
   const { mkdirSync, symlinkSync, rmSync, existsSync } = await import('node:fs');
   // 2026-11-13 review：原来写死 /tmp/guardtest，并发跑会互删。
   const BASE = mkdtempSync(join(tmpdir(), 'koi-test-guard-'));
-  process.on('exit', () => { try { rmSync(BASE, { recursive: true, force: true }); } catch {} });
+  process.on('exit', () => { try { rmSync(BASE, { recursive: true, force: true }); } catch { /* 兜底忽略：清理/读取失败不影响主流程 */ } });
   const ws = join(BASE, '.koi/workspace');
   const secret = join(BASE, '.koi/.env');
   try {
@@ -102,7 +102,7 @@ console.log('\n=== fs 规则：符号链接 + .. 穿越（review 2026-11-26 P1�
    */
   const { mkdirSync, symlinkSync, rmSync } = await import('node:fs');
   const BASE = mkdtempSync(join(tmpdir(), 'koi-test-guard-dotdot-'));
-  process.on('exit', () => { try { rmSync(BASE, { recursive: true, force: true }); } catch {} });
+  process.on('exit', () => { try { rmSync(BASE, { recursive: true, force: true }); } catch { /* 兜底忽略：清理/读取失败不影响主流程 */ } });
   const ws = join(BASE, '.koi/workspace');
   try {
     mkdirSync(ws, { recursive: true });
@@ -129,7 +129,7 @@ console.log('\n=== 写规则：符号链接 + .. 穿越（2026-11-26 第二轮 r
 {
   const { mkdirSync, symlinkSync, rmSync } = await import('node:fs');
   const BASE = mkdtempSync(join(tmpdir(), 'koi-test-guard-write-'));
-  process.on('exit', () => { try { rmSync(BASE, { recursive: true, force: true }); } catch {} });
+  process.on('exit', () => { try { rmSync(BASE, { recursive: true, force: true }); } catch { /* 兜底忽略：清理/读取失败不影响主流程 */ } });
   const ws = join(BASE, 'workspace');
   const outside = join(BASE, 'outside');
   try {

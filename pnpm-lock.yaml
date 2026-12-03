@@ -189,6 +189,9 @@ importers:
       dsh-koi-chat:
         specifier: workspace:*
         version: link:../dsh-koi-chat
+      dsh-pisces-config:
+        specifier: workspace:*
+        version: link:../dsh-pisces-config
 
   plugins/dsh-koi-affect:
     dependencies:
@@ -224,6 +227,9 @@ importers:
       dsh-koi-decay:
         specifier: workspace:*
         version: link:../dsh-koi-decay
+      dsh-pisces-config:
+        specifier: workspace:*
+        version: link:../dsh-pisces-config
 
   plugins/dsh-koi-guard: {}
 

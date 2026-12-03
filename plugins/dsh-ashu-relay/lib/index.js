@@ -47,6 +47,7 @@ import {
  * 副作用是个好处：`KOI_HOME` 现在真正统一了——不再「chatFile 跟着 KOI_HOME、import 不跟」。
  */
 import { readAllSafe as storeReadAllSafe } from 'dsh-koi-chat/lib/chat-store.js';
+import { readKoiConfig } from 'dsh-pisces-config/ai-config';
 
 /**
  * 挑一个活着的会话（2026-11-16 改为自包含）。
@@ -161,7 +162,7 @@ export function apply(ctx, config = {}) {
   // review P1：pin 必须**每次投递时**重读，不能在加载时读一次——否则面板保存后不生效。
   function readOvPin() {
     try {
-      return String(JSON.parse(readFileSync(join(KOI_HOME, '.koi', 'ashu-config.json'), 'utf8'))?.proposal?.sessionId ?? '').trim();
+      return String(readKoiConfig()?.proposal?.sessionId ?? '').trim();
     } catch { return ''; }
   }
   const currentPin = () => pinnedSessionId || readOvPin();
