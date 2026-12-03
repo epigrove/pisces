@@ -11,7 +11,7 @@
  *
  * 用法：node tools/leak-check.mjs [天数=7]
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,6 +25,11 @@ const INTERNAL = /(\d+\s*行|\.(?:js|mjs|ts|json|yml|yaml|md)\b|\b[a-f0-9]{7,}\b
 /** 括号里塞了超过 10 个字 = 底稿，不是"（笑）"这种短语气 */
 const parenDraft = (t) => /[（(][^）)]{10,}[）)]/.test(t);
 
+// 2026-12-03：这是运行期工具（数她真实外发日志）。没有运行数据时优雅跳过，别崩溃。
+if (!existsSync(DIR)) {
+  console.log(`❔ 无运行数据（${DIR} 不存在），跳过。本工具在部署机上跑，不是仓库静态检查。`);
+  process.exit(0);
+}
 const files = readdirSync(DIR)
   .filter((n) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n))
   .sort()
