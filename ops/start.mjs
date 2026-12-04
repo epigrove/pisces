@@ -263,9 +263,8 @@ loadEnvFile(join(ROOT, '.env'));
 process.env.HOME = ROOT;
 process.env.DSH_HOME = DSH_HOME;
 process.env.KOI_HOME = ROOT;
-const DSH_BIN = resolveDshBin();
-// 2026-12-03 二轮评审 P1：Windows 上 where dsh 常命中 npm 的 dsh.cmd，不经 shell 直接 spawn 会 EINVAL。
-const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN);
+// 2026-12-04 五轮复审：DSH_BIN 只在真正要 spawn 的分支按需解析——--status/--stop 不依赖 dsh 可执行文件
+// （否则未装 dsh 的环境里 --status 会先 die，把「身份无法确认」掩盖成「找不到 dsh」）。
 
 if (mode === '--stop') {
   process.exitCode = stopAll() ? 0 : 1; // 停止失败要非零；用 exitCode 保证 stdout flush
@@ -276,6 +275,8 @@ if (mode === '--stop') {
   else { console.log(c.pids.length ? `运行中，PID: ${c.pids.join(' ')}` : '未运行'); console.log(`日志: ${LOG}`); }
 } else if (mode === '--daemon') {
   if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
+  const DSH_BIN = resolveDshBin();
+  const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN); // Windows dsh.cmd 需经 shell
   mkdirSync(dirname(LOG), { recursive: true });
   const out = openSync(LOG, 'a');
   const child = spawn(DSH_BIN, ['--profile', PROFILE], {
@@ -307,6 +308,8 @@ if (mode === '--stop') {
   process.exit(1);
 } else {
   if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
+  const DSH_BIN = resolveDshBin();
+  const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN);
   const child = spawn(DSH_BIN, ['--profile', PROFILE], { cwd: WORKDIR, stdio: 'inherit', env: process.env, shell: USE_SHELL });
   child.on('exit', (code) => process.exit(code ?? 0));
 }
