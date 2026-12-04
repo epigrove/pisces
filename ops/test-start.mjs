@@ -126,8 +126,10 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
   const T = mkdtempSync(join(tmpdir(), 'koi-corrupt-pid-'));
   try {
     mkdirSync(join(T, '.dsh-home'), { recursive: true });
-    const fake = join(T, 'fake-dsh');
-    writeFileSync(fake, '#!/usr/bin/env node\nsetTimeout(()=>{},30000)\n'); chmodSync(fake, 0o755);
+    const IS_WIN = process.platform === 'win32';
+    const fake = join(T, IS_WIN ? 'fake-dsh.cmd' : 'fake-dsh');
+    if (IS_WIN) writeFileSync(fake, '@echo off\r\nnode -e "setTimeout(()=>{},30000)"\r\n');
+    else { writeFileSync(fake, '#!/usr/bin/env node\nsetTimeout(()=>{},30000)\n'); chmodSync(fake, 0o755); }
     const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: fake, KOI_START_TIMEOUT_SECS: '8' };
     const up = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
     ok('损坏PID用例：daemon 启动成功', up.status === 0);
