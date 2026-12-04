@@ -14,7 +14,7 @@ let fail = 0;
 const ok = (n, c) => { c ? pass += 1 : fail += 1; console.log(`${c ? '✅' : '❌'} ${n}`); };
 
 ok('isAlive(本进程) = true', isAlive(process.pid) === true);
-ok('isAlive(极大 pid) = false', isAlive(999999999999999) === false);
+ok('isAlive(极大 pid) = false', isAlive(999999999999999999999) === false);
 ok('isAlive(0/负/NaN) = false', isAlive(0) === false && isAlive(-1) === false && isAlive(NaN) === false);
 
 const env = parseEnv('A=1\n# 注释\n\nB="two"\nC=\'three\'\nD=has=equals\n');
@@ -144,7 +144,7 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
   }
 }
 
-// 2026-12-04 六轮复审 P1/P3：数值型陈旧 PID（koi.pid=999999999 死、meta 指向活实例）→ 回看 meta 停旧实例，断言旧 PID 已死（无双实例）。
+// 2026-12-04 六轮复审 P1/P3：数值型陈旧 PID（koi.pid=999999999999999 死、meta 指向活实例）→ 回看 meta 停旧实例，断言旧 PID 已死（无双实例）。
 {
   const T = mkdtempSync(join(tmpdir(), 'koi-stale-num-'));
   try {
@@ -157,7 +157,7 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
     const up1 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
     ok('数值陈旧PID用例：首个实例启动', up1.status === 0);
     const firstPid = Number(readFileSync(join(T, 'koi.pid'), 'utf8').trim());
-    writeFileSync(join(T, 'koi.pid'), '999999999'); // 数值型陈旧 PID，meta 仍指向 firstPid
+    writeFileSync(join(T, 'koi.pid'), '999999999999999'); // 数值型陈旧 PID，meta 仍指向 firstPid
     const up2 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
     ok('数值陈旧PID：第二次 daemon 成功', up2.status === 0);
     await new Promise((r) => setTimeout(r, 500));
