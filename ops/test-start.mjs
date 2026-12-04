@@ -102,5 +102,44 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
   }
 }
 
+// 2026-12-04 五轮复审 P2/P3：--status 遇 uncertain 报「无法确认」并非零，不当未运行。
+{
+  const T = mkdtempSync(join(tmpdir(), 'koi-status-uncertain-'));
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(()=>{},8000)'], { detached: true, stdio: 'ignore' });
+  sleeper.unref();
+  try {
+    mkdirSync(join(T, '.dsh-home'), { recursive: true });
+    writeFileSync(join(T, 'koi.pid'), String(sleeper.pid));
+    writeFileSync(join(T, 'koi.pid.meta'), JSON.stringify({ pid: sleeper.pid + 1, startedAt: Date.now(), bin: 'dsh', profile: 'koi' }));
+    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T };
+    const st = spawnSync(process.execPath, [join(here, 'start.mjs'), '--status'], { env, encoding: 'utf8', timeout: 15000 });
+    ok('--status uncertain 非零退出', st.status !== 0);
+    ok('--status uncertain 输出「无法确认」', String(st.stdout).includes('无法确认'));
+  } finally {
+    try { process.kill(sleeper.pid, 'SIGKILL'); } catch { /* 已退出 */ }
+    try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+}
+
+// 2026-12-04 五轮复审 P1/P3：koi.pid 损坏但 meta 有效且实例活着 → 回看 meta，不判无实例。
+{
+  const T = mkdtempSync(join(tmpdir(), 'koi-corrupt-pid-'));
+  try {
+    mkdirSync(join(T, '.dsh-home'), { recursive: true });
+    const fake = join(T, 'fake-dsh');
+    writeFileSync(fake, '#!/usr/bin/env node\nsetTimeout(()=>{},30000)\n'); chmodSync(fake, 0o755);
+    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: fake, KOI_START_TIMEOUT_SECS: '8' };
+    const up = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
+    ok('损坏PID用例：daemon 启动成功', up.status === 0);
+    writeFileSync(join(T, 'koi.pid'), 'garbage-not-a-number'); // 损坏 PID 文件，meta 仍有效
+    const st = spawnSync(process.execPath, [join(here, 'start.mjs'), '--status'], { env, encoding: 'utf8', timeout: 15000 });
+    ok('损坏PID+有效meta：--status 仍认出运行中（回看meta）', String(st.stdout).includes('运行中'));
+    const down = spawnSync(process.execPath, [join(here, 'start.mjs'), '--stop'], { env, encoding: 'utf8', timeout: 20000 });
+    ok('损坏PID+有效meta：--stop 成功停止', down.status === 0);
+  } finally {
+    try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

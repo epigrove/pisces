@@ -126,7 +126,8 @@ export function apply(ctx, config = {}) {
     adopt: config.adopt !== false,
     // API 同步脚本（provider 定义 + 模型选择 + 凭据，全同步）
     syncScript: String(config.syncScript ?? ''),
-    script: config.script ?? DEFAULT_SCRIPT,
+    // 2026-12-04 五轮复审 P2：KOI_START_SCRIPT 优先级最高（bundle 的 script:'' 不再屏蔽它）；空串保留「关闭接管」语义。
+    script: process.env.KOI_START_SCRIPT ?? (config.script === '' ? '' : (config.script ?? DEFAULT_SCRIPT)),
     cwd: config.cwd || DEFAULT_CWD,
     // 2026-11-08：校验过的间隔。NaN/Infinity 会让 setInterval 按 1ms 跑，
     // 疯狂 pgrep 烧 CPU（codex 审计抓到）。

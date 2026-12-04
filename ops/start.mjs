@@ -72,13 +72,14 @@ export function parseEnv(text, base = process.env) {
         inner += c;
       }
       if (!closed) throw new Error(`parseEnv: ${k} 双引号不闭合`);
-      const rest = v.slice(j).trim();
-      if (rest && !rest.startsWith('#')) throw new Error(`parseEnv: ${k} 引号后有非注释尾随内容：${rest}`);
+      const restRaw = v.slice(j); const rest = restRaw.trim();
+      // 五轮复审 P2：shell 仅在 # 前有空白时才算注释；"foo"#bar 应报错而非截断。
+      if (rest && !(/^\s/.test(restRaw) && rest.startsWith('#'))) throw new Error(`parseEnv: ${k} 引号后有非注释尾随内容：${rest}`);
       q = '"'; v = inner;
     } else if (v.startsWith("'")) {
       const e = v.indexOf("'", 1); if (e < 0) throw new Error(`parseEnv: ${k} 单引号不闭合`);
-      const rest = v.slice(e + 1).trim();
-      if (rest && !rest.startsWith('#')) throw new Error(`parseEnv: ${k} 引号后有非注释尾随内容：${rest}`);
+      const restRaw = v.slice(e + 1); const rest = restRaw.trim();
+      if (rest && !(/^\s/.test(restRaw) && rest.startsWith('#'))) throw new Error(`parseEnv: ${k} 引号后有非注释尾随内容：${rest}`);
       q = "'"; v = v.slice(1, e);
     } else { v = v.replace(/\s+#.*$/, ''); }
     if (q !== "'") {
@@ -116,7 +117,10 @@ function isZombie(pid) {
 }
 
 function inspectInstance() {
-  const pid = readPid();
+  const meta = readMeta();
+  let pid = readPid();
+  // 2026-12-04 五轮复审 P1：koi.pid 损坏/缺失时回看有效 meta 的 PID，不直接判 none（否则 Windows 起双实例）。
+  if (!pid && meta && Number.isFinite(Number(meta.pid)) && Number(meta.pid) > 0) pid = Number(meta.pid);
   if (!pid || !isAlive(pid) || isZombie(pid)) return { state: 'none', pids: [] };
   const st = pidStatus(pid);
   if (st === 'uncertain') return { state: 'uncertain', pids: [] };
@@ -161,7 +165,8 @@ function killPid(p, force) {
 const PIDMETA = `${PIDFILE}.meta`;
 function writePid(pid, bin) {
   writeFileSync(PIDFILE, String(pid)); // 纯 PID，guardian 兼容
-  try { writeFileSync(PIDMETA, JSON.stringify({ pid, startedAt: Date.now(), bin, profile: PROFILE })); } catch { /* meta 写失败不影响启动 */ }
+  try { writeFileSync(PIDMETA, JSON.stringify({ pid, startedAt: Date.now(), bin, profile: PROFILE })); }
+  catch (e) { if (process.platform === 'win32') throw new Error(`meta 写失败（Windows 身份校验依赖它）：${e.message}`); }
 }
 function readMeta() { try { return JSON.parse(readFileSync(PIDMETA, 'utf8')); } catch { return null; } }
 function removePidFiles() { try { rmSync(PIDFILE, { force: true }); } catch { /* 忽略 */ } try { rmSync(PIDMETA, { force: true }); } catch { /* 忽略 */ } }
@@ -192,7 +197,10 @@ function pidStatus(pid) {
     if (ct.error || ct.status !== 0) return 'uncertain';
     const created = Number(String(ct.stdout ?? '').trim());
     if (!Number.isFinite(created)) return 'uncertain';
-    if (Math.abs(created - Number(meta.startedAt || 0)) > 120000) return 'not-ours';
+    // 2026-12-04 五轮复审 P1：startedAt 缺失/非法 → uncertain（不判 not-ours 起双实例，也不 NaN 恒 ours 误杀）；容差收紧到 5s。
+    const started = Number(meta.startedAt);
+    if (!Number.isFinite(started)) return 'uncertain';
+    if (Math.abs(created - started) > 5000) return 'not-ours';
     return 'ours';
   }
   const cmd = cmdlineOf(pid);
@@ -262,8 +270,9 @@ const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN);
 if (mode === '--stop') {
   process.exit(stopAll() ? 0 : 1); // 2026-12-04 三轮复审 P2：停止失败要非零
 } else if (mode === '--status') {
-  const pids = collectInstance().pids;
-  console.log(pids.length ? `运行中，PID: ${pids.join(' ')}` : '未运行');
+  const c = collectInstance();
+  if (c.uncertain) { console.log('状态无法确认（PID 文件可疑），请人工检查'); process.exit(2); } // 五轮复审 P2：未知≠未运行
+  console.log(c.pids.length ? `运行中，PID: ${c.pids.join(' ')}` : '未运行');
   console.log(`日志: ${LOG}`);
 } else if (mode === '--daemon') {
   if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
@@ -274,7 +283,7 @@ if (mode === '--stop') {
   });
   child.unref();
   if (!child.pid) die('后台进程未能创建');
-  writePid(child.pid, DSH_BIN);
+  try { writePid(child.pid, DSH_BIN); } catch (e) { killPid(child.pid, true); die(e.message); } // 五轮复审 P2：meta 写失败则中止，不留孤儿
   const deadline = Date.now() + START_TIMEOUT * 1000;
   let healthySince = 0;
   while (Date.now() < deadline) {
