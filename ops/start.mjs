@@ -118,10 +118,15 @@ function isZombie(pid) {
 
 function inspectInstance() {
   const meta = readMeta();
-  let pid = readPid();
-  // 2026-12-04 五轮复审 P1：koi.pid 损坏/缺失时回看有效 meta 的 PID，不直接判 none（否则 Windows 起双实例）。
-  if (!pid && meta && Number.isFinite(Number(meta.pid)) && Number(meta.pid) > 0) pid = Number(meta.pid);
-  if (!pid || !isAlive(pid) || isZombie(pid)) return { state: 'none', pids: [] };
+  const filePid = readPid();
+  const metaPid = (meta && Number.isFinite(Number(meta.pid)) && Number(meta.pid) > 0) ? Number(meta.pid) : null;
+  const fileAlive = !!filePid && isAlive(filePid) && !isZombie(filePid);
+  const metaAlive = !!metaPid && isAlive(metaPid) && !isZombie(metaPid);
+  // 2026-12-04 六轮复审 P1：两来源都活着却指向不同 PID → 冲突，无法可靠判定 → uncertain。
+  if (fileAlive && metaAlive && filePid !== metaPid) return { state: 'uncertain', pids: [] };
+  // 文件 PID 缺失/无效/**不存活**时回看 meta（数值型陈旧 PID 不再绕过）。
+  const pid = fileAlive ? filePid : (metaAlive ? metaPid : null);
+  if (!pid) return { state: 'none', pids: [] };
   const st = pidStatus(pid);
   if (st === 'uncertain') return { state: 'uncertain', pids: [] };
   if (st === 'not-ours') return { state: 'none', pids: [] }; // PID 被无关进程复用，本实例不在
@@ -198,9 +203,9 @@ function pidStatus(pid) {
     const created = Number(String(ct.stdout ?? '').trim());
     if (!Number.isFinite(created)) return 'uncertain';
     // 2026-12-04 五轮复审 P1：startedAt 缺失/非法 → uncertain（不判 not-ours 起双实例，也不 NaN 恒 ours 误杀）；容差收紧到 5s。
-    const started = Number(meta.startedAt);
-    if (!Number.isFinite(started)) return 'uncertain';
-    if (Math.abs(created - started) > 5000) return 'not-ours';
+    // 2026-12-04 六轮复审 P1：必须是 number 且有限；null/''/缺失（Number=0）一律 uncertain。
+    if (typeof meta.startedAt !== 'number' || !Number.isFinite(meta.startedAt)) return 'uncertain';
+    if (Math.abs(created - meta.startedAt) > 5000) return 'not-ours';
     return 'ours';
   }
   const cmd = cmdlineOf(pid);
@@ -274,9 +279,10 @@ if (mode === '--stop') {
   if (c.uncertain) { writeSync(1, '状态无法确认（PID 文件可疑），请人工检查\n'); process.exitCode = 2; }
   else { console.log(c.pids.length ? `运行中，PID: ${c.pids.join(' ')}` : '未运行'); console.log(`日志: ${LOG}`); }
 } else if (mode === '--daemon') {
-  if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
+  // 2026-12-04 六轮复审 P1：先验证 DSH_BIN 再有副作用——否则解析失败会把健康实例先停掉（服务下线）。
   const DSH_BIN = resolveDshBin();
   const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN); // Windows dsh.cmd 需经 shell
+  if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
   mkdirSync(dirname(LOG), { recursive: true });
   const out = openSync(LOG, 'a');
   const child = spawn(DSH_BIN, ['--profile', PROFILE], {
@@ -307,9 +313,9 @@ if (mode === '--stop') {
   console.error(`❌ 等待 ${START_TIMEOUT} 秒仍未检测到健康的 DSH 进程`);
   process.exit(1);
 } else {
-  if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
-  const DSH_BIN = resolveDshBin();
+  const DSH_BIN = resolveDshBin(); // 六轮复审 P1：先验证再停旧实例
   const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN);
+  if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
   const child = spawn(DSH_BIN, ['--profile', PROFILE], { cwd: WORKDIR, stdio: 'inherit', env: process.env, shell: USE_SHELL });
   child.on('exit', (code) => process.exit(code ?? 0));
 }

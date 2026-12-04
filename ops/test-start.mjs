@@ -69,6 +69,7 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
     ok('PID 文件写在数据根（KOI_HOME）', existsSync(pidFile));
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
     ok('PID 可探活', isAlive(pid));
+    for (let i = 0; i < 40 && !existsSync(childPidFile); i += 1) await new Promise((r) => setTimeout(r, 50)); // 等子进程异步写出真实 PID，避免竞态
     const realPid = Number(readFileSync(childPidFile, 'utf8').trim());
     ok('真实子进程 PID 已记录且可探活', Number.isFinite(realPid) && realPid > 0 && isAlive(realPid));
     const down = spawnSync(process.execPath, [startScript, '--stop'], { env, encoding: 'utf8', timeout: 20000 });
@@ -141,6 +142,49 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
   } finally {
     try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ }
   }
+}
+
+// 2026-12-04 六轮复审 P1/P3：数值型陈旧 PID（koi.pid=999999999 死、meta 指向活实例）→ 回看 meta 停旧实例，断言旧 PID 已死（无双实例）。
+{
+  const T = mkdtempSync(join(tmpdir(), 'koi-stale-num-'));
+  try {
+    mkdirSync(join(T, '.dsh-home'), { recursive: true });
+    const IS_WIN = process.platform === 'win32';
+    const fake = join(T, IS_WIN ? 'fake-dsh.cmd' : 'fake-dsh');
+    if (IS_WIN) writeFileSync(fake, '@echo off\r\nnode -e "setTimeout(()=>{},30000)"\r\n');
+    else { writeFileSync(fake, '#!/usr/bin/env node\nsetTimeout(()=>{},30000)\n'); chmodSync(fake, 0o755); }
+    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: fake, KOI_START_TIMEOUT_SECS: '8' };
+    const up1 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
+    ok('数值陈旧PID用例：首个实例启动', up1.status === 0);
+    const firstPid = Number(readFileSync(join(T, 'koi.pid'), 'utf8').trim());
+    writeFileSync(join(T, 'koi.pid'), '999999999'); // 数值型陈旧 PID，meta 仍指向 firstPid
+    const up2 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
+    ok('数值陈旧PID：第二次 daemon 成功', up2.status === 0);
+    await new Promise((r) => setTimeout(r, 500));
+    ok('数值陈旧PID：旧实例已停（PID 数量不增，无双实例）', !isAlive(firstPid));
+    spawnSync(process.execPath, [join(here, 'start.mjs'), '--stop'], { env, encoding: 'utf8', timeout: 20000 });
+  } finally { try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ } }
+}
+
+// 2026-12-04 六轮复审 P1/P3：DSH_BIN 无效时 --daemon 先验证再停旧实例 → 健康实例不被下线。
+{
+  const T = mkdtempSync(join(tmpdir(), 'koi-nodsh-'));
+  try {
+    mkdirSync(join(T, '.dsh-home'), { recursive: true });
+    const IS_WIN = process.platform === 'win32';
+    const fake = join(T, IS_WIN ? 'fake-dsh.cmd' : 'fake-dsh');
+    if (IS_WIN) writeFileSync(fake, '@echo off\r\nnode -e "setTimeout(()=>{},30000)"\r\n');
+    else { writeFileSync(fake, '#!/usr/bin/env node\nsetTimeout(()=>{},30000)\n'); chmodSync(fake, 0o755); }
+    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: fake, KOI_START_TIMEOUT_SECS: '8' };
+    const up1 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
+    ok('无dsh用例：健康实例启动', up1.status === 0);
+    const firstPid = Number(readFileSync(join(T, 'koi.pid'), 'utf8').trim());
+    const badEnv = { ...env, DSH_BIN: join(T, 'nonexistent-dsh') }; // 无效 DSH_BIN
+    const up2 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env: badEnv, encoding: 'utf8', timeout: 20000 });
+    ok('无dsh：第二次 daemon 失败（非零）', up2.status !== 0);
+    ok('无dsh：健康实例仍活着（失败请求未把服务弄下线）', isAlive(firstPid));
+    spawnSync(process.execPath, [join(here, 'start.mjs'), '--stop'], { env, encoding: 'utf8', timeout: 20000 });
+  } finally { try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ } }
 }
 
 console.log(`\n${pass} 通过 / ${fail} 失败`);
