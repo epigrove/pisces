@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { weight, validateCurve } from '../plugins/dsh-koi-decay/lib/index.js';
+import { apply as lexApply } from '../plugins/dsh-koi-lexicon/lib/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const script = join(here, 'migrate-v2.mjs');
@@ -30,6 +31,23 @@ try {
   ok('不再带旧对数 a/b 字段', !('a' in item) && !('b' in item));
   ok('validateCurve 通过', validateCurve({ alpha: item.alpha }).ok === true);
   ok('weight(10d) > 0（不再恒零）', weight(10, item.alpha) > 0);
+
+  // 2026-12-03 二轮评审 P3：把迁移产物再交给 lexicon 消费一次，确认 recall 能查到迁移内容。
+  const LEX_DIR = mkdtempSync(join(tmpdir(), 'koi-migrate-lexicon-'));
+  try {
+    writeFileSync(join(LEX_DIR, 'lexicon.json'), readFileSync(join(outDir, outFile), 'utf8'));
+    const tools = {};
+    const ctx = {
+      tools: { register: (def) => { tools[def.name] = def; } },
+      on: () => {}, effect: () => {}, get: () => {},
+    };
+    lexApply(ctx, { dir: LEX_DIR, useV3: true, migrateFromAffect: true, platform: 'test' });
+    ok('lexicon 注册了 recall 工具', typeof tools.recall?.execute === 'function');
+    const recalled = await tools.recall.execute({ query: '守时' }, { agent: { id: 'test' } });
+    ok('迁移后的特征能被 lexicon recall 到', String(recalled).includes('守时'));
+  } finally {
+    rmSync(LEX_DIR, { recursive: true, force: true });
+  }
 } finally {
   rmSync(T, { recursive: true, force: true });
 }
