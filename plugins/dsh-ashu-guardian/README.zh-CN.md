@@ -28,7 +28,7 @@
 | 键 | 默认值 | 作用 |
 |---|---|---|
 | `enabled` | `true` | 设为 `false` 时完全关闭看护。 |
-| `script` | 未写时取 `${KOI_HOME}/ops/start.sh`；bundle 中写为 `''` | 以 `script --daemon` 调用的启动器；空值会关闭接管。 |
+| `script` | 未写时取 `KOI_START_SCRIPT` 或代码根 `ops/start.sh`；bundle 中写为 `''` | 以 `script --daemon` 调用的启动器；空值会关闭接管。 |
 | `cwd` | `$KOI_WORKDIR`，否则 `$HOME/workspace` | 启动器工作目录。 |
 | `intervalMs` | `60000` | 毫秒级巡检间隔，限制在 15,000–3,600,000。 |
 | `adopt` | `true` | 对端不存在时拉起；`script` 为空时强制关闭。 |

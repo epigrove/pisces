@@ -24,8 +24,11 @@ die(){ echo -e "\033[31m❌ $*\033[0m"; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "需要 root：sudo bash $0"
 # 2026-12-03 二轮复审 P1：拆代码根（脚本/tools 位置）与数据根（传给运行进程的 KOI_HOME）。
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-KOI_DATA_ROOT="${KOI_HOME:-$HOME}"
 KOI_USER="${KOI_USER:-admin}"
+# 2026-12-04 三轮复审 P1：数据根取**目标用户**的 home，不是执行者（sudo 下 HOME=/root，admin 读不了）。
+KOI_DATA_ROOT="${KOI_HOME:-$(getent passwd "$KOI_USER" | cut -d: -f6)}"
+[ -n "$KOI_DATA_ROOT" ] || die "无法确定数据根：KOI_HOME 未设且 getent passwd $KOI_USER 取不到 home"
+[ -d "$KOI_DATA_ROOT" ] || die "数据根不存在：$KOI_DATA_ROOT（请显式设 KOI_HOME）"
 START_SCRIPT="${KOI_START_SCRIPT:-$REPO_ROOT/ops/start.sh}"
 
 restore(){ systemctl start dsh-web 2>/dev/null || true; }

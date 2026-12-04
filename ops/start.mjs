@@ -56,10 +56,17 @@ export function parseEnv(text, base = process.env) {
     const k = t.slice(0, i).trim();
     let v = t.slice(i + 1).trim();
     let q = null;
-    if (v.startsWith('"') && v.endsWith('"')) { q = '"'; v = v.slice(1, -1); }
-    else if (v.startsWith("'") && v.endsWith("'")) { q = "'"; v = v.slice(1, -1); }
+    // 2026-12-04 三轮复审 P2：带引号值取引号内内容，引号后的行尾注释忽略（A="foo" # c → foo）。
+    if (v.startsWith('"')) { const e = v.indexOf('"', 1); if (e < 0) throw new Error(`parseEnv: ${k} 双引号不闭合`); q = '"'; v = v.slice(1, e); }
+    else if (v.startsWith("'")) { const e = v.indexOf("'", 1); if (e < 0) throw new Error(`parseEnv: ${k} 单引号不闭合`); q = "'"; v = v.slice(1, e); }
     else { v = v.replace(/\s+#.*$/, ''); }
-    if (q !== "'") v = v.replace(/\$\{(\w+)\}|\$(\w+)/g, (m, a, b) => { const name = a || b; return (name in out) ? out[name] : (env[name] ?? ''); });
+    if (q !== "'") {
+      // 未实现的 shell 语法显式报错，绝不静默按字面加载（错值会让模型名/路径/密钥错）。
+      if (/\$\{[^}]*[:+-]/.test(v) || /\$\(/.test(v) || /\\\$/.test(v)) {
+        throw new Error(`parseEnv 不支持的 shell 语法：${k}=${v}（仅支持简单 $VAR 或 \${VAR} 展开；复杂语法请用 start.sh）`);
+      }
+      v = v.replace(/\$\{(\w+)\}|\$(\w+)/g, (m, a, b) => { const name = a || b; return (name in out) ? out[name] : (env[name] ?? ''); });
+    }
     out[k] = v;
     env[k] = v;
   }
@@ -85,7 +92,10 @@ function pidsOf() {
     if (!r.error && r.status !== null) {
       for (const line of String(r.stdout ?? '').split('\n')) {
         const n = Number(line.trim());
-        if (Number.isFinite(n) && n > 0 && isAlive(n)) set.add(n);
+        if (!Number.isFinite(n) || n <= 0 || !isAlive(n)) continue;
+        // 2026-12-04 三轮复审 P2：pgrep -f 会命中命令行含该串的无关进程，按 cmdline 指纹再筛。
+        const cmd = cmdlineOf(n);
+        if (cmd.includes(`--profile ${PROFILE}`) && /\b(node|dsh)\b/.test(cmd)) set.add(n);
       }
     }
   }
@@ -115,34 +125,47 @@ function writePid(pid, bin) {
 function readMeta() { try { return JSON.parse(readFileSync(PIDMETA, 'utf8')); } catch { return null; } }
 function removePidFiles() { try { rmSync(PIDFILE, { force: true }); } catch { /* 忽略 */ } try { rmSync(PIDMETA, { force: true }); } catch { /* 忽略 */ } }
 /** PID 身份校验：防 PID 复用后 taskkill 误杀无关进程树（2026-12-03 二轮复审 P2）。 */
+/** 跨平台取进程命令行：Linux /proc，macOS ps（无 /proc）。 */
+function cmdlineOf(pid) {
+  if (process.platform === 'linux') {
+    try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' '); } catch { return ''; }
+  }
+  const r = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 5000 });
+  return String(r.stdout ?? '');
+}
+
 function pidIdentityOk(pid) {
   if (!isAlive(pid)) return false;
   const meta = readMeta();
-  if (!meta || meta.pid !== pid) return true; // 无 meta 退回仅探活
+  // 2026-12-04 三轮复审 P2：meta 与 PID 对不上 → 拒绝（防 PID 复用误杀）。
+  if (meta && meta.pid !== pid) { console.log(`[start] PID 文件可疑（meta.pid=${meta.pid} ≠ ${pid}），拒绝当作本实例`); return false; }
+  const profile = (meta && meta.profile) || PROFILE;
+  const binBase = basename((meta && meta.bin) || 'dsh').toLowerCase();
   if (process.platform === 'win32') {
+    if (!meta) return false; // 无 meta 无法可靠校验身份，不信任 stale PID
     const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 5000 });
     const img = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim().toLowerCase();
-    const expect = basename(meta.bin || '').toLowerCase();
-    return img === 'node.exe' || img === 'cmd.exe' || img === 'dsh.exe' || img === expect;
+    return img === 'node.exe' || img === 'cmd.exe' || img === 'dsh.exe' || img === binBase;
   }
-  try {
-    const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ');
-    return cmd.includes(meta.profile) || cmd.includes(basename(meta.bin || ''));
-  } catch { return true; }
+  const cmd = cmdlineOf(pid);
+  if (!cmd) return false;
+  // 完整命令行指纹：profile 与 bin 都要在，避免宽泛子串误认无关进程。
+  return cmd.includes(profile) && (cmd.includes(binBase) || cmd.includes('dsh'));
 }
 
 function stopAll() {
   const pids = pidsOf();
-  if (pids.length === 0) { console.log('没有在运行的实例'); removePidFiles(); return; }
+  if (pids.length === 0) { console.log('没有在运行的实例'); removePidFiles(); return true; }
   console.log(`停止旧实例: ${pids.join(' ')}`);
   for (const p of pids) killPid(p, false); // POSIX SIGTERM；Windows taskkill /F /T
   for (let i = 0; i < 20; i += 1) {
-    if (pidsOf().length === 0) { console.log('已停止'); removePidFiles(); return; }
+    if (pidsOf().length === 0) { console.log('已停止'); removePidFiles(); return true; }
     spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},300)'], { timeout: 1000 });
   }
   for (const p of pidsOf()) killPid(p, true); // 超时 → SIGKILL
-  if (pidsOf().length === 0) { console.log('已停止'); removePidFiles(); }
-  else { console.log('⚠️ 仍有进程未能停止（kill 失败），请手动检查'); }
+  if (pidsOf().length === 0) { console.log('已停止'); removePidFiles(); return true; }
+  console.log('⚠️ 仍有进程未能停止（kill 失败），请手动检查');
+  return false;
 }
 
 function validate() {
@@ -182,13 +205,13 @@ const DSH_BIN = resolveDshBin();
 const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN);
 
 if (mode === '--stop') {
-  stopAll();
+  process.exit(stopAll() ? 0 : 1); // 2026-12-04 三轮复审 P2：停止失败要非零
 } else if (mode === '--status') {
   const pids = pidsOf();
   console.log(pids.length ? `运行中，PID: ${pids.join(' ')}` : '未运行');
   console.log(`日志: ${LOG}`);
 } else if (mode === '--daemon') {
-  stopAll();
+  if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
   mkdirSync(dirname(LOG), { recursive: true });
   const out = openSync(LOG, 'a');
   const child = spawn(DSH_BIN, ['--profile', PROFILE], {
@@ -219,7 +242,7 @@ if (mode === '--stop') {
   console.error(`❌ 等待 ${START_TIMEOUT} 秒仍未检测到健康的 DSH 进程`);
   process.exit(1);
 } else {
-  stopAll();
+  if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
   const child = spawn(DSH_BIN, ['--profile', PROFILE], { cwd: WORKDIR, stdio: 'inherit', env: process.env, shell: USE_SHELL });
   child.on('exit', (code) => process.exit(code ?? 0));
 }

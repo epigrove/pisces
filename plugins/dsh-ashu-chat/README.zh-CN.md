@@ -62,5 +62,5 @@ node plugins/dsh-ashu-chat/test-append.mjs
 - 面板只展示最近 80 条消息，更早的合法消息仍保留在 JSONL 文件中。
 - 该通道没有推送传输，浏览器每五秒轮询 `/pisces-chat/state`。
 - 面板不创建、删除会话，也不清理附件。
-- 文件路由按路径前缀限制在 workspace 子树内，但不扫描上传内容。
+- 文件路由仅限 `.koi/workspace/uploads`，用 realpath + relative 防软链逃逸（含 uploads 根自身）；不扫描上传内容。
 - key 缺失或签名失败时会记录日志并退化为未签名消息，不会阻断发送。

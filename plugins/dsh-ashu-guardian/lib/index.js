@@ -21,7 +21,8 @@ import { spawn, execFile, spawnSync } from 'node:child_process';
 // 2026-12-03 Windows 支持：Windows 无 /bin/bash，用 PATH 里的 bash（Git Bash）。
 const BASH = process.platform === 'win32' ? 'bash' : '/bin/bash';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 
 export const name = 'ashu-guardian';
@@ -36,7 +37,9 @@ export const inject = [];
 // 原来落 $HOME/koi，未设 KOI_HOME 时与 chat 写入的 $HOME/.koi 对不上 → 投递静默断线。
 // 兼容提示：依赖旧 $HOME/koi 兜底的部署请显式设 KOI_HOME="$HOME/koi"。
 const KOI_HOME = process.env.KOI_HOME ?? homedir();
-const DEFAULT_SCRIPT = `${KOI_HOME}/ops/start.sh`;
+// 2026-12-04 三轮复审 P3：启动脚本在**代码根**，不由数据根拼（数据根改 $HOME 后 ${KOI_HOME}/ops 会失效）。
+const CODE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const DEFAULT_SCRIPT = process.env.KOI_START_SCRIPT || join(CODE_ROOT, 'ops', 'start.sh');
 const DEFAULT_CWD = process.env.KOI_WORKDIR ?? join(homedir(), 'workspace');
 const PATTERN = 'dsh --profile koi';
 

@@ -62,5 +62,5 @@ Expected: exit code 0 with all six checks passing.
 - The display window is the latest 80 messages; older valid messages remain in the JSONL file.
 - The browser polls `/pisces-chat/state` every five seconds because this channel has no push transport.
 - The panel performs no session creation, deletion, or attachment cleanup.
-- The file route confines paths to the workspace subtree by path prefix; it does not content-scan uploaded files.
+- The file route is confined to `.koi/workspace/uploads` via realpath + relative (guards symlink escape, including the uploads root itself); it does not content-scan uploaded files.
 - A missing key or signing error degrades to an unsigned message and is logged; it does not block delivery.

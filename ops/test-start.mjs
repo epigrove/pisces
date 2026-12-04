@@ -22,6 +22,16 @@ ok('parseEnv 基本键值', env.A === '1');
 ok('parseEnv 忽略注释与空行', !('# 注释' in env) && Object.keys(env).length === 4);
 ok('parseEnv 去引号', env.B === 'two' && env.C === 'three');
 ok('parseEnv 保留值里的等号', env.D === 'has=equals');
+// 2026-12-04 三轮复审 P2：.env 契约（引号后注释、变量展开、不支持语法报错）。
+ok('parseEnv 引号后行尾注释', parseEnv('A="foo" # c', {}).A === 'foo');
+ok('parseEnv 双引号变量展开', parseEnv('B=/x\nA="$B/y"', {}).A === '/x/y');
+ok('parseEnv 单引号不展开', parseEnv("A='$B'", { B: '/x' }).A === '$B');
+let threwUnsupported = false;
+try { parseEnv('A=${B:-fallback}', {}); } catch { threwUnsupported = true; }
+ok('parseEnv 不支持的 ${VAR:-} 显式报错', threwUnsupported);
+let threwEscape = false;
+try { parseEnv('A=\\$B', {}); } catch { threwEscape = true; }
+ok('parseEnv 转义 $ 显式报错', threwEscape);
 
 // 真起一个 detached 子进程，验证跨平台存活探测（Windows 运维层的核心）。
 const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 5000)'], { detached: true, stdio: 'ignore' });
