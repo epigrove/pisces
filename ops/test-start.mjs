@@ -32,6 +32,14 @@ ok('parseEnv 不支持的 ${VAR:-} 显式报错', threwUnsupported);
 let threwEscape = false;
 try { parseEnv('A=\\$B', {}); } catch { threwEscape = true; }
 ok('parseEnv 转义 $ 显式报错', threwEscape);
+// 2026-12-04 四轮复审 P2：引号内转义与尾随内容。
+ok('parseEnv 双引号 \$ 转义为字面 $', parseEnv('A="pa\\$word"', {}).A === 'pa$word');
+ok('parseEnv 双引号 \" 转义', parseEnv('A="foo\\"bar"', {}).A === 'foo"bar');
+ok('parseEnv 引号内 # 保留', parseEnv('A="x # y" # z', {}).A === 'x # y');
+let threwTrail = false; try { parseEnv('A="foo"bar', {}); } catch { threwTrail = true; }
+ok('parseEnv 引号后非注释尾随报错', threwTrail);
+let threwDD = false; try { parseEnv('A=pa$$word', {}); } catch { threwDD = true; }
+ok('parseEnv $$ 显式报错', threwDD);
 
 // 真起一个 detached 子进程，验证跨平台存活探测（Windows 运维层的核心）。
 const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 5000)'], { detached: true, stdio: 'ignore' });
@@ -71,6 +79,26 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
     ok('停止后 PID 文件已清理', !existsSync(pidFile));
   } finally {
     try { rmSync(T, { recursive: true, force: true }); } catch { /* Windows 句柄释放延迟，清理失败不影响结论 */ }
+  }
+}
+
+// 2026-12-04 四轮复审 P1：PID 活着但身份无法确认（meta 错配）→ --stop 非零、--daemon 中止，不起第二实例。
+{
+  const T = mkdtempSync(join(tmpdir(), 'koi-start-uncertain-'));
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(()=>{},8000)'], { detached: true, stdio: 'ignore' });
+  sleeper.unref();
+  try {
+    mkdirSync(join(T, '.dsh-home'), { recursive: true });
+    writeFileSync(join(T, 'koi.pid'), String(sleeper.pid));
+    writeFileSync(join(T, 'koi.pid.meta'), JSON.stringify({ pid: sleeper.pid + 1, startedAt: Date.now(), bin: 'dsh', profile: 'koi' }));
+    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: process.execPath, KOI_START_TIMEOUT_SECS: '3' };
+    const st = spawnSync(process.execPath, [join(here, 'start.mjs'), '--stop'], { env, encoding: 'utf8', timeout: 15000 });
+    ok('meta 错配：--stop 非零（身份无法确认不当无实例）', st.status !== 0);
+    const dm = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 15000 });
+    ok('meta 错配：--daemon 中止（不起第二实例）', dm.status !== 0);
+  } finally {
+    try { process.kill(sleeper.pid, 'SIGKILL'); } catch { /* 已退出 */ }
+    try { rmSync(T, { recursive: true, force: true }); } catch { /* 清理失败忽略 */ }
   }
 }
 

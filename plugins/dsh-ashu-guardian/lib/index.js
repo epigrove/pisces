@@ -189,7 +189,7 @@ export function apply(ctx, config = {}) {
     if (!cfg.adopt) return false;
     if (Date.now() - lastStart < START_COOLDOWN_MS) return;
     if (!existsSync(launcherPath)) {
-      log(`启动脚本不存在：${launcherPath}`);
+      log(`启动脚本不存在：${launcherPath}（复制/pnpm 部署请显式设 KOI_START_SCRIPT 指向有效启动器）`);
       return false;
     }
     // 拉起之前先把 API 配置同步过去，保证她起来用的就是ashu的
