@@ -17,7 +17,7 @@
  *   PISCES_SHARED_MODEL_ENV / DSH_BIN / KOI_LOG / KOI_START_TIMEOUT_SECS。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, openSync, statSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, writeSync, mkdirSync, openSync, statSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
@@ -271,9 +271,9 @@ if (mode === '--stop') {
   process.exitCode = stopAll() ? 0 : 1; // 停止失败要非零；用 exitCode 保证 stdout flush
 } else if (mode === '--status') {
   const c = collectInstance();
-  if (c.uncertain) { console.log('状态无法确认（PID 文件可疑），请人工检查'); process.exit(2); } // 五轮复审 P2：未知≠未运行
-  console.log(c.pids.length ? `运行中，PID: ${c.pids.join(' ')}` : '未运行');
-  console.log(`日志: ${LOG}`);
+  // 五轮复审 P2：未知≠未运行。writeSync 同步写保证退出前输出落盘（process.exit 会截断管道 stdout）。
+  if (c.uncertain) { writeSync(1, '状态无法确认（PID 文件可疑），请人工检查\n'); process.exitCode = 2; }
+  else { console.log(c.pids.length ? `运行中，PID: ${c.pids.join(' ')}` : '未运行'); console.log(`日志: ${LOG}`); }
 } else if (mode === '--daemon') {
   if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
   mkdirSync(dirname(LOG), { recursive: true });
