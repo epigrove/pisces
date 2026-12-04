@@ -88,10 +88,12 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
   const T = mkdtempSync(join(tmpdir(), 'koi-start-uncertain-'));
   const sleeper = spawn(process.execPath, ['-e', 'setTimeout(()=>{},8000)'], { detached: true, stdio: 'ignore' });
   sleeper.unref();
+  const sleeper2 = spawn(process.execPath, ['-e', 'setTimeout(()=>{},8000)'], { detached: true, stdio: 'ignore' });
+  sleeper2.unref();
   try {
     mkdirSync(join(T, '.dsh-home'), { recursive: true });
     writeFileSync(join(T, 'koi.pid'), String(sleeper.pid));
-    writeFileSync(join(T, 'koi.pid.meta'), JSON.stringify({ pid: sleeper.pid + 1, startedAt: Date.now(), bin: 'dsh', profile: 'koi' }));
+    writeFileSync(join(T, 'koi.pid.meta'), JSON.stringify({ pid: sleeper2.pid, startedAt: Date.now(), bin: 'dsh', profile: 'koi' }));
     const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: process.execPath, KOI_START_TIMEOUT_SECS: '3' };
     const st = spawnSync(process.execPath, [join(here, 'start.mjs'), '--stop'], { env, encoding: 'utf8', timeout: 15000 });
     ok('meta 错配：--stop 非零（身份无法确认不当无实例）', st.status !== 0);
@@ -99,6 +101,7 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
     ok('meta 错配：--daemon 中止（不起第二实例）', dm.status !== 0);
   } finally {
     try { process.kill(sleeper.pid, 'SIGKILL'); } catch { /* 已退出 */ }
+    try { process.kill(sleeper2.pid, 'SIGKILL'); } catch { /* 已退出 */ }
     try { rmSync(T, { recursive: true, force: true }); } catch { /* 清理失败忽略 */ }
   }
 }
@@ -108,16 +111,19 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
   const T = mkdtempSync(join(tmpdir(), 'koi-status-uncertain-'));
   const sleeper = spawn(process.execPath, ['-e', 'setTimeout(()=>{},8000)'], { detached: true, stdio: 'ignore' });
   sleeper.unref();
+  const sleeper2 = spawn(process.execPath, ['-e', 'setTimeout(()=>{},8000)'], { detached: true, stdio: 'ignore' });
+  sleeper2.unref();
   try {
     mkdirSync(join(T, '.dsh-home'), { recursive: true });
     writeFileSync(join(T, 'koi.pid'), String(sleeper.pid));
-    writeFileSync(join(T, 'koi.pid.meta'), JSON.stringify({ pid: sleeper.pid + 1, startedAt: Date.now(), bin: 'dsh', profile: 'koi' }));
+    writeFileSync(join(T, 'koi.pid.meta'), JSON.stringify({ pid: sleeper2.pid, startedAt: Date.now(), bin: 'dsh', profile: 'koi' }));
     const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T };
     const st = spawnSync(process.execPath, [join(here, 'start.mjs'), '--status'], { env, encoding: 'utf8', timeout: 15000 });
     ok('--status uncertain 非零退出', st.status !== 0);
     ok('--status uncertain 输出「无法确认」', String(st.stdout).includes('无法确认'));
   } finally {
     try { process.kill(sleeper.pid, 'SIGKILL'); } catch { /* 已退出 */ }
+    try { process.kill(sleeper2.pid, 'SIGKILL'); } catch { /* 已退出 */ }
     try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ }
   }
 }
@@ -144,7 +150,7 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
   }
 }
 
-// 2026-12-04 六轮复审 P1/P3：数值型陈旧 PID（koi.pid=999999999999999 死、meta 指向活实例）→ 回看 meta 停旧实例，断言旧 PID 已死（无双实例）。
+// 2026-12-04 六轮复审 P1/P3：数值型陈旧 PID（koi.pid=MAX_SAFE_INTEGER 死、meta 指向活实例）→ 回看 meta 停旧实例，断言旧 PID 已死（无双实例）。
 {
   const T = mkdtempSync(join(tmpdir(), 'koi-stale-num-'));
   try {
@@ -157,7 +163,7 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
     const up1 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
     ok('数值陈旧PID用例：首个实例启动', up1.status === 0);
     const firstPid = Number(readFileSync(join(T, 'koi.pid'), 'utf8').trim());
-    writeFileSync(join(T, 'koi.pid'), '999999999999999'); // 数值型陈旧 PID，meta 仍指向 firstPid
+    writeFileSync(join(T, 'koi.pid'), String(Number.MAX_SAFE_INTEGER)); // 数值型陈旧 PID（语义常量），meta 仍指向 firstPid
     const up2 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
     ok('数值陈旧PID：第二次 daemon 成功', up2.status === 0);
     await new Promise((r) => setTimeout(r, 500));
@@ -183,6 +189,27 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
     const up2 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env: badEnv, encoding: 'utf8', timeout: 20000 });
     ok('无dsh：第二次 daemon 失败（非零）', up2.status !== 0);
     ok('无dsh：健康实例仍活着（失败请求未把服务弄下线）', isAlive(firstPid));
+    spawnSync(process.execPath, [join(here, 'start.mjs'), '--stop'], { env, encoding: 'utf8', timeout: 20000 });
+  } finally { try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ } }
+}
+
+// 2026-12-04 七轮复审 P1/P3：DSH_BIN 存在但不可执行（0644）→ 先验证失败，健康实例不被下线。
+{
+  const T = mkdtempSync(join(tmpdir(), 'koi-noexec-'));
+  try {
+    mkdirSync(join(T, '.dsh-home'), { recursive: true });
+    const IS_WIN = process.platform === 'win32';
+    const fake = join(T, IS_WIN ? 'fake-dsh.cmd' : 'fake-dsh');
+    if (IS_WIN) writeFileSync(fake, '@echo off\r\nnode -e "setTimeout(()=>{},30000)"\r\n');
+    else { writeFileSync(fake, '#!/usr/bin/env node\nsetTimeout(()=>{},30000)\n'); chmodSync(fake, 0o755); }
+    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: fake, KOI_START_TIMEOUT_SECS: '8' };
+    const up1 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
+    ok('不可执行用例：健康实例启动', up1.status === 0);
+    const firstPid = Number(readFileSync(join(T, 'koi.pid'), 'utf8').trim());
+    const noexec = join(T, 'noexec-dsh'); writeFileSync(noexec, '#!/bin/sh\ntrue\n'); chmodSync(noexec, 0o644); // 存在但不可执行
+    const up2 = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env: { ...env, DSH_BIN: noexec }, encoding: 'utf8', timeout: 20000 });
+    ok('不可执行 DSH_BIN：daemon 失败（非零）', up2.status !== 0);
+    ok('不可执行 DSH_BIN：健康实例仍活着（验证先于副作用）', isAlive(firstPid));
     spawnSync(process.execPath, [join(here, 'start.mjs'), '--stop'], { env, encoding: 'utf8', timeout: 20000 });
   } finally { try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ } }
 }

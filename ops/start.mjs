@@ -17,7 +17,7 @@
  *   PISCES_SHARED_MODEL_ENV / DSH_BIN / KOI_LOG / KOI_START_TIMEOUT_SECS。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, writeSync, mkdirSync, openSync, statSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, writeFileSync, writeSync, mkdirSync, openSync, statSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
@@ -188,15 +188,20 @@ function cmdlineOf(pid) {
 /** 返回 'ours' | 'not-ours' | 'uncertain'。身份无法确认时绝不猜测（四轮复审 P1/P2）。 */
 function pidStatus(pid) {
   const meta = readMeta();
-  if (meta && meta.pid !== pid) return 'uncertain'; // PID 文件与 meta 不一致
-  const profile = (meta && meta.profile) || PROFILE;
-  const binBase = basename((meta && meta.bin) || 'dsh').toLowerCase();
+  const metaPid = meta ? Number(meta.pid) : NaN;
+  const metaValid = !!meta && Number.isFinite(metaPid);
+  // 2026-12-04 七轮复审 P2：meta 指向另一个**仍活着**的 PID 才是真冲突→uncertain；
+  // meta 的 PID 已死/类型不符 → 以文件 PID 为准继续验证，不锁死（类型先归一）。
+  if (metaValid && metaPid !== pid && isAlive(metaPid) && !isZombie(metaPid)) return 'uncertain';
+  const metaMatches = metaValid && metaPid === pid;
+  const profile = (metaMatches && meta.profile) || PROFILE;
+  const binBase = basename((metaMatches && meta.bin) || 'dsh').toLowerCase();
   if (process.platform === 'win32') {
-    if (!meta) return 'uncertain'; // 无 meta 无法可靠校验
     const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 5000 });
     if (r.error || r.status !== 0) return 'uncertain'; // tasklist 失败不猜测
     const img = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim().toLowerCase();
     if (!(img === 'node.exe' || img === 'cmd.exe' || img === 'dsh.exe' || img === binBase)) return 'not-ours';
+    if (!metaMatches) return 'ours'; // meta 失效但映像匹配：以文件 PID 为准（避免锁死），创建时间无从校验
     // 创建时间比对防 PID 复用误杀（四轮复审 P2）；取不到则 uncertain。
     const ct = spawnSync('powershell', ['-NoProfile', '-Command', `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if($p){([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()}`], { encoding: 'utf8', timeout: 8000 });
     if (ct.error || ct.status !== 0) return 'uncertain';
@@ -204,7 +209,7 @@ function pidStatus(pid) {
     if (!Number.isFinite(created)) return 'uncertain';
     // 2026-12-04 五轮复审 P1：startedAt 缺失/非法 → uncertain（不判 not-ours 起双实例，也不 NaN 恒 ours 误杀）；容差收紧到 5s。
     // 2026-12-04 六轮复审 P1：必须是 number 且有限；null/''/缺失（Number=0）一律 uncertain。
-    if (typeof meta.startedAt !== 'number' || !Number.isFinite(meta.startedAt)) return 'uncertain';
+    if (typeof meta.startedAt !== 'number' || !Number.isFinite(meta.startedAt) || meta.startedAt <= 0) return 'uncertain'; // 七轮 P1：0 也归 uncertain
     if (Math.abs(created - meta.startedAt) > 5000) return 'not-ours';
     return 'ours';
   }
@@ -245,15 +250,24 @@ function validate() {
 
 function resolveDshBin() {
   const configured = process.env.DSH_BIN || '';
+  let bin;
   if (configured) {
     if (!existsSync(configured)) die(`找不到 DSH_BIN：${configured}`);
-    return configured;
+    bin = configured;
+  } else {
+    const cmd = process.platform === 'win32' ? 'where' : 'which';
+    const r = spawnSync(cmd, ['dsh'], { encoding: 'utf8', timeout: 5000 });
+    bin = String(r.stdout ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
+    if (!bin) die('找不到可执行的 DSH_BIN（PATH 里没有 dsh，也未配置）');
   }
-  const cmd = process.platform === 'win32' ? 'where' : 'which';
-  const r = spawnSync(cmd, ['dsh'], { encoding: 'utf8', timeout: 5000 });
-  const found = String(r.stdout ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
-  if (!found) die('找不到可执行的 DSH_BIN（PATH 里没有 dsh，也未配置）');
-  return found;
+  // 2026-12-04 七轮复审 P1：存在≠可启动。在产生任何副作用（stopAll）前证明它能跑。
+  // POSIX 直接 spawn 需可执行；Windows 按可启动扩展名（.cmd/.bat 经 shell）。
+  if (process.platform === 'win32') {
+    if (!/\.(cmd|bat|exe|com)$/i.test(bin)) die(`DSH_BIN 不是可启动类型：${bin}`);
+  } else {
+    try { accessSync(bin, constants.X_OK); } catch { die(`DSH_BIN 存在但不可执行：${bin}`); }
+  }
+  return bin;
 }
 
 function main() {

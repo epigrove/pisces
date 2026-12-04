@@ -20,7 +20,7 @@ import { spawn, execFile, spawnSync } from 'node:child_process';
 
 // 2026-12-03 Windows 支持：Windows 无 /bin/bash，用 PATH 里的 bash（Git Bash）。
 const BASH = process.platform === 'win32' ? 'bash' : '/bin/bash';
-import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
@@ -193,11 +193,12 @@ export function apply(ctx, config = {}) {
       log(`启动脚本不存在：${launcherPath}（复制/pnpm 部署请显式设 KOI_START_SCRIPT 指向有效启动器）`);
       return false;
     }
-    // 2026-12-04 六轮复审 P2：不仅查存在，还查可执行；复制部署的默认旧副本即便存在也不可用。
-    try { accessSync(launcherPath, constants.X_OK); }
-    catch { log(`启动脚本不可执行：${launcherPath}（请显式设 KOI_START_SCRIPT 指向有效启动器）`); return false; }
-    if (!process.env.KOI_START_SCRIPT && !existsSync(join(CODE_ROOT, 'pnpm-workspace.yaml'))) {
-      log(`⚠️ 当前似为复制/pnpm 部署（${CODE_ROOT} 无 pnpm-workspace.yaml），默认启动器可能是旧副本；建议显式设 KOI_START_SCRIPT。`);
+    // 2026-12-04 七轮复审 P2：撤掉 X_OK（POSIX 经 /bin/bash 启动只需可读，Windows X_OK≈F_OK，负收益）。
+    // 改为「确认启动器来源」：复制/pnpm 部署（非源码仓库布局）又没显式配置 → 报错拒绝，不跑旧副本。
+    const explicitScript = !!process.env.KOI_START_SCRIPT || (config.script != null && String(config.script).trim() !== '');
+    if (!explicitScript && !existsSync(join(CODE_ROOT, 'pnpm-workspace.yaml'))) {
+      log(`启动器来源无法确认（${CODE_ROOT} 非源码仓库布局），拒绝使用默认旧副本；请显式设 KOI_START_SCRIPT 指向有效启动器。`);
+      return false;
     }
     // 拉起之前先把 API 配置同步过去，保证她起来用的就是ashu的
     const synced = typeof apiSynced === 'boolean' ? apiSynced : syncApi();
