@@ -17,8 +17,8 @@
  *   PISCES_SHARED_MODEL_ENV / DSH_BIN / KOI_LOG / KOI_START_TIMEOUT_SECS。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, openSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, openSync, statSync, rmSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
 
@@ -43,10 +43,11 @@ export function isAlive(pid) {
   catch (err) { return err?.code === 'EPERM'; }
 }
 
-/** 极简 dotenv：KEY=VALUE，兼容 `export KEY=VALUE`，忽略空行与 # 注释，去掉可选引号。
- *  契约差异（相对 start.sh 的 shell source）：**不做变量展开**（$VAR/${VAR} 按字面）。 */
-export function parseEnv(text) {
+/** dotenv，对齐 start.sh 的 shell source 契约（2026-12-03 二轮复审 P2）：
+ *  兼容 `export KEY=VALUE`；剥未引号值的行尾注释；双引号/无引号做 $VAR/${VAR} 展开，单引号不展开。 */
+export function parseEnv(text, base = process.env) {
   const out = {};
+  const env = { ...base };
   for (const line of String(text ?? '').split(/\r?\n/)) {
     const t = line.trim().replace(/^export\s+/, '');
     if (t === '' || t.startsWith('#')) continue;
@@ -54,8 +55,13 @@ export function parseEnv(text) {
     if (i <= 0) continue;
     const k = t.slice(0, i).trim();
     let v = t.slice(i + 1).trim();
-    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    let q = null;
+    if (v.startsWith('"') && v.endsWith('"')) { q = '"'; v = v.slice(1, -1); }
+    else if (v.startsWith("'") && v.endsWith("'")) { q = "'"; v = v.slice(1, -1); }
+    else { v = v.replace(/\s+#.*$/, ''); }
+    if (q !== "'") v = v.replace(/\$\{(\w+)\}|\$(\w+)/g, (m, a, b) => { const name = a || b; return (name in out) ? out[name] : (env[name] ?? ''); });
     out[k] = v;
+    env[k] = v;
   }
   return out;
 }
@@ -73,7 +79,7 @@ function readPid() {
 function pidsOf() {
   const set = new Set();
   const p = readPid();
-  if (p && isAlive(p)) set.add(p);
+  if (p && pidIdentityOk(p)) set.add(p);
   if (process.platform !== 'win32') {
     const r = spawnSync('pgrep', ['-f', `dsh --profile ${PROFILE}`], { encoding: 'utf8', timeout: 5000 });
     if (!r.error && r.status !== null) {
@@ -91,25 +97,52 @@ function pidsOf() {
  * Windows 上 .cmd 经 shell spawn 时，PID 是 cmd.exe 壳进程，真实 dsh 是孙进程；
  * process.kill 只杀壳、孙进程存活。用 taskkill /F /T 杀整棵进程树。
  */
-function killPid(p) {
+function killPid(p, force) {
   if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/F', '/T', '/PID', String(p)], { timeout: 8000 });
-  } else {
-    try { process.kill(p, 'SIGKILL'); } catch { /* 已退出 */ }
+    const r = spawnSync('taskkill', ['/F', '/T', '/PID', String(p)], { timeout: 8000 });
+    return r.status === 0; // 2026-12-03 二轮复审 P2：传播 taskkill 失败
   }
+  // POSIX 两段式：先 SIGTERM（优雅退出/清理钩子），超时再 SIGKILL。
+  try { process.kill(p, force ? 'SIGKILL' : 'SIGTERM'); return true; }
+  catch { return false; }
+}
+
+const PIDMETA = `${PIDFILE}.meta`;
+function writePid(pid, bin) {
+  writeFileSync(PIDFILE, String(pid)); // 纯 PID，guardian 兼容
+  try { writeFileSync(PIDMETA, JSON.stringify({ pid, startedAt: Date.now(), bin, profile: PROFILE })); } catch { /* meta 写失败不影响启动 */ }
+}
+function readMeta() { try { return JSON.parse(readFileSync(PIDMETA, 'utf8')); } catch { return null; } }
+function removePidFiles() { try { rmSync(PIDFILE, { force: true }); } catch { /* 忽略 */ } try { rmSync(PIDMETA, { force: true }); } catch { /* 忽略 */ } }
+/** PID 身份校验：防 PID 复用后 taskkill 误杀无关进程树（2026-12-03 二轮复审 P2）。 */
+function pidIdentityOk(pid) {
+  if (!isAlive(pid)) return false;
+  const meta = readMeta();
+  if (!meta || meta.pid !== pid) return true; // 无 meta 退回仅探活
+  if (process.platform === 'win32') {
+    const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 5000 });
+    const img = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim().toLowerCase();
+    const expect = basename(meta.bin || '').toLowerCase();
+    return img === 'node.exe' || img === 'cmd.exe' || img === 'dsh.exe' || img === expect;
+  }
+  try {
+    const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ');
+    return cmd.includes(meta.profile) || cmd.includes(basename(meta.bin || ''));
+  } catch { return true; }
 }
 
 function stopAll() {
   const pids = pidsOf();
-  if (pids.length === 0) { console.log('没有在运行的实例'); return; }
+  if (pids.length === 0) { console.log('没有在运行的实例'); removePidFiles(); return; }
   console.log(`停止旧实例: ${pids.join(' ')}`);
-  for (const p of pids) killPid(p);
+  for (const p of pids) killPid(p, false); // POSIX SIGTERM；Windows taskkill /F /T
   for (let i = 0; i < 20; i += 1) {
-    if (pidsOf().length === 0) { console.log('已停止'); return; }
+    if (pidsOf().length === 0) { console.log('已停止'); removePidFiles(); return; }
     spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},300)'], { timeout: 1000 });
   }
-  for (const p of pidsOf()) killPid(p);
-  console.log('强制停止');
+  for (const p of pidsOf()) killPid(p, true); // 超时 → SIGKILL
+  if (pidsOf().length === 0) { console.log('已停止'); removePidFiles(); }
+  else { console.log('⚠️ 仍有进程未能停止（kill 失败），请手动检查'); }
 }
 
 function validate() {
@@ -163,7 +196,7 @@ if (mode === '--stop') {
   });
   child.unref();
   if (!child.pid) die('后台进程未能创建');
-  writeFileSync(PIDFILE, String(child.pid));
+  writePid(child.pid, DSH_BIN);
   const deadline = Date.now() + START_TIMEOUT * 1000;
   let healthySince = 0;
   while (Date.now() < deadline) {

@@ -44,7 +44,17 @@ try {
     lexApply(ctx, { dir: LEX_DIR, useV3: true, migrateFromAffect: true, platform: 'test' });
     ok('lexicon 注册了 recall 工具', typeof tools.recall?.execute === 'function');
     const recalled = await tools.recall.execute({ query: '守时' }, { agent: { id: 'test' } });
-    ok('迁移后的特征能被 lexicon recall 到', String(recalled).includes('守时'));
+    // 2026-12-03 二轮复审 P2：用结构标记断言，避免空数据未命中提示（也含「守时」）造成假绿。
+    ok('迁移后的特征能被 lexicon recall 到（〔描述〕守时）', String(recalled).includes('〔描述〕守时'));
+    // 负向：空 lexicon 的未命中提示不得含结构标记
+    const EMPTY = mkdtempSync(join(tmpdir(), 'koi-migrate-empty-'));
+    try {
+      writeFileSync(join(EMPTY, 'lexicon.json'), '{}');
+      const t2 = {};
+      lexApply({ tools: { register: (d) => { t2[d.name] = d; } }, on: () => {}, effect: () => {}, get: () => {} }, { dir: EMPTY, useV3: true, platform: 'test' });
+      const miss = await t2.recall.execute({ query: '守时' }, { agent: { id: 'test' } });
+      ok('空 lexicon 不含〔描述〕守时（负向）', !String(miss).includes('〔描述〕守时'));
+    } finally { rmSync(EMPTY, { recursive: true, force: true }); }
   } finally {
     rmSync(LEX_DIR, { recursive: true, force: true });
   }

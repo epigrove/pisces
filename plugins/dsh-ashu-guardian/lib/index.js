@@ -62,7 +62,7 @@ function koiPids() {
   // 用 process.kill(pid, 0) 跨平台探活。POSIX 仍走下面的 pgrep，行为不变。
   if (process.platform === 'win32') {
     try {
-      const pid = Number(readFileSync(join(KOI_HOME, 'koi.pid'), 'utf8').trim());
+      const pid = Number(readFileSync(process.env.KOI_PIDFILE || join(KOI_HOME, 'koi.pid'), 'utf8').trim());
       if (Number.isFinite(pid) && pid > 0) {
         try { process.kill(pid, 0); return Promise.resolve([pid]); }
         catch (e) { return Promise.resolve(e?.code === 'EPERM' ? [pid] : []); }

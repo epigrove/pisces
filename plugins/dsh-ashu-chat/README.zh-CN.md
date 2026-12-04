@@ -42,7 +42,7 @@
 |---|---|---|
 | `GET` | `/pisces-chat/state` | 返回最近消息、聊天文件路径、坏行数和读取状态。 |
 | `POST` | `/pisces-chat/upload` | 接收 `{ name, data, text? }`，保存文件并追加一条消息。 |
-| `GET` | `/pisces-chat/file?rel=...` | 下载 `.koi/workspace` 下的文件。 |
+| `GET` | `/pisces-chat/file?rel=...` | 下载 `.koi/workspace/uploads` 下的文件（2026-12-03 二轮复审 P3：下载根收窄到 uploads）。 |
 | `POST` | `/pisces-chat/send` | 把 `{ text, kind? }` 作为签名的 `master` → `koi` 消息追加到通道。 |
 
 - 不注册工具或宿主事件。

@@ -46,7 +46,12 @@ export function resolveUpload(dataDir, rel) {
   const abs = resolve(dataDir, String(rel ?? ''));
   let realRoot;
   let realAbs;
+  let realWs;
+  try { realWs = realpathSync(join(dataDir, 'workspace')); } catch { return { ok: false, status: 404, reason: 'workspace not ready' }; }
   try { realRoot = realpathSync(root); } catch { return { ok: false, status: 404, reason: 'uploads not ready' }; }
+  // 2026-12-03 二轮复审 P1：uploads 根**自身**不得软链逃逸出 workspace，否则外部目录成了可信根。
+  const rootRel = relative(realWs, realRoot);
+  if (rootRel === '' || rootRel.startsWith('..') || isAbsolute(rootRel)) return { ok: false, status: 403, reason: 'uploads root out of scope' };
   try { realAbs = realpathSync(abs); } catch { return { ok: false, status: 404, reason: 'not found' }; }
   const rp = relative(realRoot, realAbs);
   if (rp === '' || rp.startsWith('..') || isAbsolute(rp)) return { ok: false, status: 403, reason: 'out of scope' };

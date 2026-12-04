@@ -42,7 +42,7 @@ The cost is base64 overhead and a fixed 20 MiB ceiling. Downloads are served as 
 |---|---|---|
 | `GET` | `/pisces-chat/state` | Return recent messages, chat-file path, malformed-line count, and read status. |
 | `POST` | `/pisces-chat/upload` | Accept `{ name, data, text? }`, save a file, and append a message. |
-| `GET` | `/pisces-chat/file?rel=...` | Download a file under `.koi/workspace`. |
+| `GET` | `/pisces-chat/file?rel=...` | Download a file under `.koi/workspace/uploads` (download root narrowed to uploads). |
 | `POST` | `/pisces-chat/send` | Append `{ text, kind? }` as a signed `master` to `koi` message. |
 
 - Registers no tools or host events.

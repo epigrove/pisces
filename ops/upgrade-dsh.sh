@@ -22,9 +22,11 @@ warn(){ echo -e "\033[33m⚠️  $*\033[0m"; }
 die(){ echo -e "\033[31m❌ $*\033[0m"; exit 1; }
 [ -n "$TARGET_VERSION" ] || die "必须显式设置 DSH_VERSION（例：sudo DSH_VERSION=0.2.2-rc.5 bash $0）"
 [ "$(id -u)" -eq 0 ] || die "需要 root：sudo bash $0"
-KOI_HOME_FOR_UPGRADE="${KOI_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# 2026-12-03 二轮复审 P1：拆代码根（脚本/tools 位置）与数据根（传给运行进程的 KOI_HOME）。
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KOI_DATA_ROOT="${KOI_HOME:-$HOME}"
 KOI_USER="${KOI_USER:-admin}"
-START_SCRIPT="${KOI_START_SCRIPT:-$KOI_HOME_FOR_UPGRADE/ops/start.sh}"
+START_SCRIPT="${KOI_START_SCRIPT:-$REPO_ROOT/ops/start.sh}"
 
 restore(){ systemctl start dsh-web 2>/dev/null || true; }
 trap restore ERR
@@ -72,7 +74,7 @@ systemctl start dsh-web
 sleep 8
 systemctl is-active --quiet dsh-web || die "dsh-web 没起来，跑 $ROLLBACK"
 if [ -x "$START_SCRIPT" ]; then
-  runuser -u "$KOI_USER" -- env KOI_HOME="$KOI_HOME_FOR_UPGRADE" bash "$START_SCRIPT" --daemon \
+  runuser -u "$KOI_USER" -- env KOI_HOME="$KOI_DATA_ROOT" bash "$START_SCRIPT" --daemon \
     || die "koi 启动失败，跑 $ROLLBACK 回滚"
 else
   die "koi 启动脚本不存在或不可执行：$START_SCRIPT"
@@ -95,16 +97,16 @@ echo "  无插件加载错误 ✅"
 # 插件签名/钩子在跨版本时可能变，所以把「她的体检 + 契约核对」也跑一遍，
 # 让升级当场给出结论，而不是等我事后看日志。
 info "6/6+ 跑她的体检与契约核对（约 20 秒）"
-if [ -d "$KOI_HOME_FOR_UPGRADE" ]; then
-  if ! runuser -u "$KOI_USER" -- env KOI_HOME="$KOI_HOME_FOR_UPGRADE" bash -c \
-    'cd "$KOI_HOME" && node tools/health.mjs' > "$VALIDATION_LOG" 2>&1; then
+if [ -d "$KOI_DATA_ROOT" ]; then
+  if ! runuser -u "$KOI_USER" -- env KOI_HOME="$KOI_DATA_ROOT" PISCES_REPO="$REPO_ROOT" bash -c \
+    'cd "$PISCES_REPO" && node tools/health.mjs' > "$VALIDATION_LOG" 2>&1; then
     tail -20 "$VALIDATION_LOG"
     warn "体检失败，升级不算完成。回滚命令：bash $ROLLBACK"
     exit 1
   fi
   tail -20 "$VALIDATION_LOG"
-  if ! runuser -u "$KOI_USER" -- env KOI_HOME="$KOI_HOME_FOR_UPGRADE" bash -c \
-    'cd "$KOI_HOME" && node tools/contract-audit.mjs' > "$VALIDATION_LOG" 2>&1; then
+  if ! runuser -u "$KOI_USER" -- env KOI_HOME="$KOI_DATA_ROOT" PISCES_REPO="$REPO_ROOT" bash -c \
+    'cd "$PISCES_REPO" && node tools/contract-audit.mjs' > "$VALIDATION_LOG" 2>&1; then
     tail -20 "$VALIDATION_LOG"
     warn "契约核对失败，升级不算完成。回滚命令：bash $ROLLBACK"
     exit 1

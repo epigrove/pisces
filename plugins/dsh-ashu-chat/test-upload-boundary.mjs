@@ -27,5 +27,21 @@ try {
 } finally {
   rmSync(D, { recursive: true, force: true });
 }
+// 2026-12-03 二轮复审 P1：uploads 根**自身**软链指向外部时，必须拒绝（外部不能成可信根）。
+{
+  const D2 = mkdtempSync(join(tmpdir(), 'koi-upload-root-'));
+  try {
+    const outside = join(D2, 'outside');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'secret.txt'), 'SECRET');
+    mkdirSync(join(D2, 'workspace'), { recursive: true });
+    symlinkSync(outside, join(D2, 'workspace', 'uploads'));
+    const r = resolveUpload(D2, 'workspace/uploads/secret.txt');
+    ok('uploads 根软链逃逸被拒（403）', r.ok === false && r.status === 403);
+  } finally {
+    rmSync(D2, { recursive: true, force: true });
+  }
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

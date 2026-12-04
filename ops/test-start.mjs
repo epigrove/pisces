@@ -38,9 +38,12 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
     mkdirSync(join(T, '.dsh-home'), { recursive: true });
     const IS_WIN = process.platform === 'win32';
     const fakeBin = join(T, IS_WIN ? 'fake-dsh.cmd' : 'fake-dsh');
-    if (IS_WIN) writeFileSync(fakeBin, '@echo off\r\nnode -e "setTimeout(()=>{},30000)"\r\n');
-    else { writeFileSync(fakeBin, '#!/bin/sh\nexec node -e "setTimeout(()=>{},30000)"\n'); chmodSync(fakeBin, 0o755); }
-    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: fakeBin, KOI_START_TIMEOUT_SECS: '8' };
+    const childPidFile = join(T, 'real-child.pid');
+    // 假 dsh 把真实进程 PID 写文件：Windows .cmd→node 是进程树（验 /T）；POSIX 用 node shebang 直跑。
+    const nodeCode = "require('fs').writeFileSync(process.env.CHILD_PID_FILE,String(process.pid));setTimeout(()=>{},30000)";
+    if (IS_WIN) writeFileSync(fakeBin, '@echo off\r\nnode -e "' + nodeCode + '"\r\n');
+    else { writeFileSync(fakeBin, '#!/usr/bin/env node\n' + nodeCode + '\n'); chmodSync(fakeBin, 0o755); }
+    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: fakeBin, KOI_START_TIMEOUT_SECS: '8', CHILD_PID_FILE: childPidFile };
     const startScript = join(here, 'start.mjs');
     const up = spawnSync(process.execPath, [startScript, '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
     ok('launcher --daemon 退出 0', up.status === 0);
@@ -48,10 +51,14 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
     ok('PID 文件写在数据根（KOI_HOME）', existsSync(pidFile));
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
     ok('PID 可探活', isAlive(pid));
+    const realPid = Number(readFileSync(childPidFile, 'utf8').trim());
+    ok('真实子进程 PID 已记录且可探活', Number.isFinite(realPid) && realPid > 0 && isAlive(realPid));
     const down = spawnSync(process.execPath, [startScript, '--stop'], { env, encoding: 'utf8', timeout: 20000 });
     ok('launcher --stop 退出 0', down.status === 0);
-    await new Promise((r) => setTimeout(r, 300));
-    ok('停止后 PID 不再存活', !isAlive(pid));
+    await new Promise((r) => setTimeout(r, 400));
+    ok('停止后壳 PID 不再存活', !isAlive(pid));
+    ok('停止后真实子进程也退出（Windows /T 杀树生效）', !isAlive(realPid));
+    ok('停止后 PID 文件已清理', !existsSync(pidFile));
   } finally {
     try { rmSync(T, { recursive: true, force: true }); } catch { /* Windows 句柄释放延迟，清理失败不影响结论 */ }
   }
