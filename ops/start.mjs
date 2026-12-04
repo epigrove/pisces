@@ -268,7 +268,7 @@ const DSH_BIN = resolveDshBin();
 const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN);
 
 if (mode === '--stop') {
-  process.exit(stopAll() ? 0 : 1); // 2026-12-04 三轮复审 P2：停止失败要非零
+  process.exitCode = stopAll() ? 0 : 1; // 停止失败要非零；用 exitCode 保证 stdout flush
 } else if (mode === '--status') {
   const c = collectInstance();
   if (c.uncertain) { console.log('状态无法确认（PID 文件可疑），请人工检查'); process.exit(2); } // 五轮复审 P2：未知≠未运行
