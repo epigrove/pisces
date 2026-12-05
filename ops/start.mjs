@@ -176,6 +176,8 @@ function killPid(p, force) {
 }
 
 const PIDMETA = `${PIDFILE}.meta`;
+/** Windows 进程信号缓存：stop 轮询同一 PID 时避免反复启动 PowerShell（CI 上单次可达数秒）。 */
+const winProcCache = new Map();
 function writePid(pid, bin) {
   writeFileSync(PIDFILE, String(pid)); // 纯 PID，guardian 兼容
   try { writeFileSync(PIDMETA, JSON.stringify({ pid, startedAt: Date.now(), bin, profile: PROFILE })); }
@@ -275,20 +277,29 @@ function pidStatus(pid) {
   if (process.platform === 'win32') {
     let imageName = null;
     let creationMs = NaN;
-    const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 3000 });
-    if (!r.error && r.status === 0) {
-      imageName = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim() || null;
-    }
-    // 十轮复审 P1：meta 丢失时自定义映像名（runner.exe）也要有创建时间做 mtime 证据，
-    // 所以只要取到了映像名就查创建时间（stop 轮询的总时限兜底）。
-    if (imageName) {
-      const ct = spawnSync('powershell', ['-NoProfile', '-Command', `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if($p){([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()}`], { encoding: 'utf8', timeout: 6000 });
-      const out = String(ct.stdout ?? '').trim();
-      // 九轮复审 P2：空输出是采集失败，必须是 NaN——Number('') 会得到 0，反而走成 not-ours。
-      if (!ct.error && ct.status === 0 && out !== '') {
-        const n = Number(out);
-        if (Number.isFinite(n) && n > 0) creationMs = n;
+    const cached = winProcCache.get(pid);
+    if (cached) {
+      imageName = cached.imageName;
+      creationMs = cached.creationMs;
+    } else {
+      const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 3000 });
+      if (!r.error && r.status === 0) {
+        imageName = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim() || null;
       }
+      // 十轮复审 P1：meta 丢失时自定义映像名（runner.exe）也要有创建时间做 mtime 证据，
+      // 所以只要取到了映像名就查创建时间（stop 轮询的总时限兜底）。
+      if (imageName) {
+        // Get-Process 比 Get-CimInstance 轻得多；CI 上后者曾超过 6s 导致身份误判 uncertain。
+        const ct = spawnSync('powershell', ['-NoProfile', '-Command', `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if($p){([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()}`], { encoding: 'utf8', timeout: 10000 });
+        const out = String(ct.stdout ?? '').trim();
+        // 九轮复审 P2：空输出是采集失败，必须是 NaN——Number('') 会得到 0，反而走成 not-ours。
+        if (!ct.error && ct.status === 0 && out !== '') {
+          const n = Number(out);
+          if (Number.isFinite(n) && n > 0) creationMs = n;
+        }
+      }
+      // 成功采集到映像名就缓存：stop 轮询同一个 PID 时不再反复启动 PowerShell。
+      if (imageName) winProcCache.set(pid, { imageName, creationMs });
     }
     return decideIdentity({ platform: 'win32', pid, meta, pidMtimeMs, imageName, creationMs });
   }
@@ -297,7 +308,7 @@ function pidStatus(pid) {
 
 const STOP_BUDGET_MS = 30_000;
 const STOP_GRACE_MS = 5_000;   // SIGTERM 后留给清理钩子的时间
-const COLLECT_COST_MS = 10_000; // 单次 collect 最坏 ≈ tasklist 3s + PowerShell 6s + 余量
+const COLLECT_COST_MS = 14_000; // 单次 collect 最坏 ≈ tasklist 3s + PowerShell 10s + 余量
 
 function stopAll() {
   // 十轮复审 P2：预算贯穿所有收集点。每次 collect 前都要求「剩余预算 ≥ 单次最坏耗时」，
