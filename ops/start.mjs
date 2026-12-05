@@ -11,7 +11,8 @@
  * 关键差异（相对 start.sh）：
  *   - 用 spawn(detached) 起后台进程，child.pid 就是真实进程 PID（不像 setsid 会 fork），
  *     写进 PID 文件；存活探测用 process.kill(pid, 0)，跨平台、不依赖 pgrep/proc。
- *   - .env / 共享模型 env 用简单的 KEY=VALUE 解析加载（不 source shell）。
+ *   - .env / 共享模型 env 用内置解析器加载：支持 export、引号、简单 $VAR 展开；
+ *     遇到 ${VAR:-}、$()、$$ 等无法正确解析的 shell 语法会显式报错，不会静默给错值。
  *
  * 环境变量与 start.sh 一致：KOI_HOME / KOI_DSH_HOME / KOI_PROFILE_NAME / KOI_WORKDIR /
  *   PISCES_SHARED_MODEL_ENV / DSH_BIN / KOI_LOG / KOI_START_TIMEOUT_SECS。
@@ -105,8 +106,6 @@ function readPid() {
   catch { return null; }
 }
 
-/** 2026-12-04 四轮复审 P1：三态——区分「确认无实例」与「PID 在但身份无法确认」。
- *  后者绝不能当成「没有实例」（否则会起第二个实例）。 */
 /** 僵尸进程视为已死（kill(0) 对僵尸仍真，但命令行已空，不能当 uncertain）。 */
 function isZombie(pid) {
   if (process.platform === 'linux') {
@@ -116,6 +115,10 @@ function isZombie(pid) {
   return String(r.stdout ?? '').trim().startsWith('Z');
 }
 
+/**
+ * 三态判定：区分「确认无实例」与「PID 在但身份无法确认」。
+ * 后者绝不能当成「没有实例」（否则会起第二个实例）。
+ */
 function inspectInstance() {
   const meta = readMeta();
   const filePid = readPid();
@@ -153,9 +156,10 @@ function collectInstance() {
 }
 
 /**
- * 2026-12-03 二轮评审 P1：跨平台杀进程。
+ * 跨平台杀进程。
  * Windows 上 .cmd 经 shell spawn 时，PID 是 cmd.exe 壳进程，真实 dsh 是孙进程；
- * process.kill 只杀壳、孙进程存活。用 taskkill /F /T 杀整棵进程树。
+ * taskkill /F /T 杀整棵树（Windows 上 force 参数不区分两段式）。
+ * POSIX 两段式：先 SIGTERM 留出清理钩子，超时再 SIGKILL。
  */
 function killPid(p, force) {
   if (process.platform === 'win32') {
@@ -175,7 +179,6 @@ function writePid(pid, bin) {
 }
 function readMeta() { try { return JSON.parse(readFileSync(PIDMETA, 'utf8')); } catch { return null; } }
 function removePidFiles() { try { rmSync(PIDFILE, { force: true }); } catch { /* 忽略 */ } try { rmSync(PIDMETA, { force: true }); } catch { /* 忽略 */ } }
-/** PID 身份校验：防 PID 复用后 taskkill 误杀无关进程树（2026-12-03 二轮复审 P2）。 */
 /** 跨平台取进程命令行：Linux /proc，macOS ps（无 /proc）。 */
 function cmdlineOf(pid) {
   if (process.platform === 'linux') {
@@ -185,37 +188,87 @@ function cmdlineOf(pid) {
   return String(r.stdout ?? '');
 }
 
-/** 返回 'ours' | 'not-ours' | 'uncertain'。身份无法确认时绝不猜测（四轮复审 P1/P2）。 */
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * 纯函数：由信号判定 PID 归属（2026-12-05 八轮复审后的收口设计）。
+ *
+ * 返回 'ours' | 'not-ours' | 'uncertain'。
+ * 两个方向都要成立：
+ *   - 该放行的：POSIX 自定义 bin/profile 的旧实例仍能认出来（meta.pid 过期不影响 bin/profile 指纹）。
+ *   - 该拒绝的：Windows 上 meta 无法绑定本 PID 时绝不判 ours（映像名不足以证明身份，防 taskkill 误杀）。
+ *
+ * @param {object} s
+ * @param {'win32'|'posix'} s.platform
+ * @param {number} s.pid
+ * @param {object|null} s.meta 本次读到的 meta（可能缺失/损坏/过期）
+ * @param {number} [s.pidMtimeMs] PID 文件的 mtime（Windows 上作为辅助证据）
+ * @param {string|null} [s.imageName] Windows tasklist 映像名
+ * @param {number} [s.creationMs] Windows 进程创建时间（CIM），取不到为 NaN
+ * @param {string|null} [s.cmdline] POSIX 完整命令行
+ * @param {string} [s.defaultProfile]
+ * @param {string} [s.defaultBinBase]
+ */
+export function decideIdentity({
+  platform, pid, meta, pidMtimeMs = NaN, imageName = null, creationMs = NaN, cmdline = null,
+  defaultProfile = PROFILE, defaultBinBase = 'dsh',
+}) {
+  const metaPid = meta ? Number(meta.pid) : NaN;
+  const metaMatches = Number.isFinite(metaPid) && metaPid === pid;
+  // 2026-12-05 八轮复审 P1-2：meta.pid 过期只意味着 PID/创建时间不可信，
+  // bin/profile 仍是有效指纹，不能随 metaMatches 一起丢弃。
+  const metaProfile = meta && typeof meta.profile === 'string' && meta.profile.trim() !== '' ? meta.profile.trim() : '';
+  const metaBin = meta && typeof meta.bin === 'string' && meta.bin.trim() !== '' ? meta.bin.trim() : '';
+  const profile = metaProfile || defaultProfile;
+  const binBase = (metaBin ? basename(metaBin) : defaultBinBase).toLowerCase();
+
+  if (platform === 'win32') {
+    if (!imageName) return 'uncertain'; // tasklist 失败/取不到 → 不猜
+    const img = String(imageName).toLowerCase();
+    if (!(img === 'node.exe' || img === 'cmd.exe' || img === 'dsh.exe' || img === binBase)) return 'not-ours';
+    // 2026-12-05 八轮复审 P1-1：映像名只是必要条件，不是充分证据。
+    // 只有 meta 能把本 PID 绑定到启动时间时，才允许判 ours（后续才可能 taskkill）。
+    const startedOk = metaMatches && typeof meta.startedAt === 'number' && Number.isFinite(meta.startedAt) && meta.startedAt > 0;
+    if (startedOk) {
+      if (!Number.isFinite(creationMs)) return 'uncertain';
+      return Math.abs(creationMs - meta.startedAt) <= 5000 ? 'ours' : 'not-ours';
+    }
+    // meta 无法绑定本 PID：绝不给 ours。mtime 与创建时间都拿得到且差得远 → 可判 PID 复用；
+    // 其余一律 uncertain（--status/--stop/--daemon 都会停下等人工确认，不会杀错进程树）。
+    if (Number.isFinite(pidMtimeMs) && pidMtimeMs > 0 && Number.isFinite(creationMs)) {
+      return Math.abs(creationMs - pidMtimeMs) > 10000 ? 'not-ours' : 'uncertain';
+    }
+    return 'uncertain';
+  }
+
+  if (!cmdline) return 'uncertain'; // 读不到命令行不猜测
+  // 用 token 边界匹配，避免 profile "koi" 误匹配 "koi2"。
+  const profileRe = new RegExp(`--profile[ =]${escapeRe(profile)}(?:\\s|$)`);
+  const binRe = new RegExp(`(^|[\\\\/\\s])${escapeRe(binBase)}(?:\\s|$)`);
+  const dshRe = /(^|[\\/\s])dsh(?:\.cmd|\.exe)?(?:\s|$)/;
+  return profileRe.test(cmdline) && (binRe.test(cmdline) || dshRe.test(cmdline)) ? 'ours' : 'not-ours';
+}
+
+/** 采集运行时信号并做身份判定。采集失败一律落入 uncertain，绝不猜测。 */
 function pidStatus(pid) {
   const meta = readMeta();
   const metaPid = meta ? Number(meta.pid) : NaN;
-  const metaValid = !!meta && Number.isFinite(metaPid);
-  // 2026-12-04 七轮复审 P2：meta 指向另一个**仍活着**的 PID 才是真冲突→uncertain；
-  // meta 的 PID 已死/类型不符 → 以文件 PID 为准继续验证，不锁死（类型先归一）。
-  if (metaValid && metaPid !== pid && isAlive(metaPid) && !isZombie(metaPid)) return 'uncertain';
-  const metaMatches = metaValid && metaPid === pid;
-  const profile = (metaMatches && meta.profile) || PROFILE;
-  const binBase = basename((metaMatches && meta.bin) || 'dsh').toLowerCase();
+  // meta 指向另一个**仍活着**的 PID 才是真冲突；已死/类型不符交给 decideIdentity 用指纹兜底。
+  if (Number.isFinite(metaPid) && metaPid !== pid && isAlive(metaPid) && !isZombie(metaPid)) return 'uncertain';
+  let pidMtimeMs = NaN;
+  try { pidMtimeMs = statSync(PIDFILE).mtimeMs; } catch { /* 无 PID 文件：mtime 缺失 */ }
   if (process.platform === 'win32') {
+    let imageName = null;
+    let creationMs = NaN;
     const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 5000 });
-    if (r.error || r.status !== 0) return 'uncertain'; // tasklist 失败不猜测
-    const img = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim().toLowerCase();
-    if (!(img === 'node.exe' || img === 'cmd.exe' || img === 'dsh.exe' || img === binBase)) return 'not-ours';
-    if (!metaMatches) return 'ours'; // meta 失效但映像匹配：以文件 PID 为准（避免锁死），创建时间无从校验
-    // 创建时间比对防 PID 复用误杀（四轮复审 P2）；取不到则 uncertain。
+    if (!r.error && r.status === 0) {
+      imageName = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim() || null;
+    }
     const ct = spawnSync('powershell', ['-NoProfile', '-Command', `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if($p){([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()}`], { encoding: 'utf8', timeout: 8000 });
-    if (ct.error || ct.status !== 0) return 'uncertain';
-    const created = Number(String(ct.stdout ?? '').trim());
-    if (!Number.isFinite(created)) return 'uncertain';
-    // 2026-12-04 五轮复审 P1：startedAt 缺失/非法 → uncertain（不判 not-ours 起双实例，也不 NaN 恒 ours 误杀）；容差收紧到 5s。
-    // 2026-12-04 六轮复审 P1：必须是 number 且有限；null/''/缺失（Number=0）一律 uncertain。
-    if (typeof meta.startedAt !== 'number' || !Number.isFinite(meta.startedAt) || meta.startedAt <= 0) return 'uncertain'; // 七轮 P1：0 也归 uncertain
-    if (Math.abs(created - meta.startedAt) > 5000) return 'not-ours';
-    return 'ours';
+    if (!ct.error && ct.status === 0) creationMs = Number(String(ct.stdout ?? '').trim());
+    return decideIdentity({ platform: 'win32', pid, meta, pidMtimeMs, imageName, creationMs });
   }
-  const cmd = cmdlineOf(pid);
-  if (!cmd) return 'uncertain'; // 读不到命令行不猜测
-  return (cmd.includes(profile) && (cmd.includes(binBase) || cmd.includes('dsh'))) ? 'ours' : 'not-ours';
+  return decideIdentity({ platform: 'posix', pid, meta, cmdline: cmdlineOf(pid) });
 }
 
 function stopAll() {
@@ -271,68 +324,68 @@ function resolveDshBin() {
 }
 
 function main() {
-const mode = process.argv[2] || '';
-validate();
-// 2026-12-03 二轮评审 P2：与 start.sh 对齐——配了共享 model env 却不存在要 fail-fast，不静默忽略。
-if (process.env.PISCES_SHARED_MODEL_ENV && !existsSync(process.env.PISCES_SHARED_MODEL_ENV)) {
-  die(`PISCES_SHARED_MODEL_ENV 不存在：${process.env.PISCES_SHARED_MODEL_ENV}`);
-}
-loadEnvFile(process.env.PISCES_SHARED_MODEL_ENV);
-loadEnvFile(join(ROOT, '.env'));
-process.env.HOME = ROOT;
-process.env.DSH_HOME = DSH_HOME;
-process.env.KOI_HOME = ROOT;
-// 2026-12-04 五轮复审：DSH_BIN 只在真正要 spawn 的分支按需解析——--status/--stop 不依赖 dsh 可执行文件
-// （否则未装 dsh 的环境里 --status 会先 die，把「身份无法确认」掩盖成「找不到 dsh」）。
-
-if (mode === '--stop') {
-  process.exitCode = stopAll() ? 0 : 1; // 停止失败要非零；用 exitCode 保证 stdout flush
-} else if (mode === '--status') {
-  const c = collectInstance();
-  // 五轮复审 P2：未知≠未运行。writeSync 同步写保证退出前输出落盘（process.exit 会截断管道 stdout）。
-  if (c.uncertain) { writeSync(1, '状态无法确认（PID 文件可疑），请人工检查\n'); process.exitCode = 2; }
-  else { console.log(c.pids.length ? `运行中，PID: ${c.pids.join(' ')}` : '未运行'); console.log(`日志: ${LOG}`); }
-} else if (mode === '--daemon') {
-  // 2026-12-04 六轮复审 P1：先验证 DSH_BIN 再有副作用——否则解析失败会把健康实例先停掉（服务下线）。
-  const DSH_BIN = resolveDshBin();
-  const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN); // Windows dsh.cmd 需经 shell
-  if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
-  mkdirSync(dirname(LOG), { recursive: true });
-  const out = openSync(LOG, 'a');
-  const child = spawn(DSH_BIN, ['--profile', PROFILE], {
-    cwd: WORKDIR, detached: true, stdio: ['ignore', out, out], env: process.env, shell: USE_SHELL,
-  });
-  child.unref();
-  if (!child.pid) die('后台进程未能创建');
-  try { writePid(child.pid, DSH_BIN); } catch (e) { killPid(child.pid, true); die(e.message); } // 五轮复审 P2：meta 写失败则中止，不留孤儿
-  const deadline = Date.now() + START_TIMEOUT * 1000;
-  let healthySince = 0;
-  while (Date.now() < deadline) {
-    if (isAlive(child.pid)) {
-      if (!healthySince) healthySince = Date.now();
-      else if (Date.now() - healthySince >= 1000) {
-        console.log(`已后台启动，PID: ${child.pid}；日志: ${LOG}`);
-        process.exit(0);
-      }
-    } else {
-      healthySince = 0;
-      if (Date.now() - (deadline - START_TIMEOUT * 1000) >= 1000) {
-        console.error(`❌ 后台进程启动后立即退出（PID ${child.pid}）`);
-        if (existsSync(LOG)) console.error(readFileSync(LOG, 'utf8').split('\n').slice(-80).join('\n'));
-        process.exit(1);
-      }
-    }
-    spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},250)'], { timeout: 1000 });
+  const mode = process.argv[2] || '';
+  validate();
+  // 与 start.sh 对齐：配了共享 model env 却不存在要 fail-fast，不静默忽略。
+  if (process.env.PISCES_SHARED_MODEL_ENV && !existsSync(process.env.PISCES_SHARED_MODEL_ENV)) {
+    die(`PISCES_SHARED_MODEL_ENV 不存在：${process.env.PISCES_SHARED_MODEL_ENV}`);
   }
-  console.error(`❌ 等待 ${START_TIMEOUT} 秒仍未检测到健康的 DSH 进程`);
-  process.exit(1);
-} else {
-  const DSH_BIN = resolveDshBin(); // 六轮复审 P1：先验证再停旧实例
-  const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN);
-  if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
-  const child = spawn(DSH_BIN, ['--profile', PROFILE], { cwd: WORKDIR, stdio: 'inherit', env: process.env, shell: USE_SHELL });
-  child.on('exit', (code) => process.exit(code ?? 0));
-}
+  loadEnvFile(process.env.PISCES_SHARED_MODEL_ENV);
+  loadEnvFile(join(ROOT, '.env'));
+  process.env.HOME = ROOT;
+  process.env.DSH_HOME = DSH_HOME;
+  process.env.KOI_HOME = ROOT;
+
+  // 原则：会 spawn 的东西先证明它能跑，再产生副作用（停旧实例）。
+  // --status/--stop 不依赖 dsh 可执行文件；--daemon/前台在 stopAll 之前解析并验证 DSH_BIN。
+  if (mode === '--stop') {
+    process.exitCode = stopAll() ? 0 : 1; // 用 exitCode 保证 stdout flush
+  } else if (mode === '--status') {
+    const c = collectInstance();
+    // 未知≠未运行。writeSync 同步写保证退出前输出落盘（process.exit 会截断管道 stdout）。
+    if (c.uncertain) { writeSync(1, '状态无法确认（PID 文件可疑），请人工检查\n'); process.exitCode = 2; }
+    else { console.log(c.pids.length ? `运行中，PID: ${c.pids.join(' ')}` : '未运行'); console.log(`日志: ${LOG}`); }
+  } else if (mode === '--daemon') {
+    const DSH_BIN = resolveDshBin();
+    const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN); // Windows dsh.cmd 需经 shell
+    if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
+    mkdirSync(dirname(LOG), { recursive: true });
+    const out = openSync(LOG, 'a');
+    const child = spawn(DSH_BIN, ['--profile', PROFILE], {
+      cwd: WORKDIR, detached: true, stdio: ['ignore', out, out], env: process.env, shell: USE_SHELL,
+    });
+    child.unref();
+    if (!child.pid) die('后台进程未能创建');
+    // meta 是 Windows 身份校验的依据：写失败必须中止，不留孤儿进程。
+    try { writePid(child.pid, DSH_BIN); } catch (e) { killPid(child.pid, true); die(e.message); }
+    const deadline = Date.now() + START_TIMEOUT * 1000;
+    let healthySince = 0;
+    while (Date.now() < deadline) {
+      if (isAlive(child.pid)) {
+        if (!healthySince) healthySince = Date.now();
+        else if (Date.now() - healthySince >= 1000) {
+          console.log(`已后台启动，PID: ${child.pid}；日志: ${LOG}`);
+          process.exit(0);
+        }
+      } else {
+        healthySince = 0;
+        if (Date.now() - (deadline - START_TIMEOUT * 1000) >= 1000) {
+          console.error(`❌ 后台进程启动后立即退出（PID ${child.pid}）`);
+          if (existsSync(LOG)) console.error(readFileSync(LOG, 'utf8').split('\n').slice(-80).join('\n'));
+          process.exit(1);
+        }
+      }
+      spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},250)'], { timeout: 1000 });
+    }
+    console.error(`❌ 等待 ${START_TIMEOUT} 秒仍未检测到健康的 DSH 进程`);
+    process.exit(1);
+  } else {
+    const DSH_BIN = resolveDshBin();
+    const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN);
+    if (!stopAll()) die('停止旧实例失败，中止启动（避免双实例）');
+    const child = spawn(DSH_BIN, ['--profile', PROFILE], { cwd: WORKDIR, stdio: 'inherit', env: process.env, shell: USE_SHELL });
+    child.on('exit', (code) => process.exit(code ?? 0));
+  }
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;

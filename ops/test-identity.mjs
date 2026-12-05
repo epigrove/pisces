@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// 2026-12-05 八轮复审收口：身份判定纯函数矩阵测试。
+// 两个方向都必须钉住：该放行的要认出旧实例，该拒绝的绝不能判 ours（否则 taskkill 误杀）。
+import { decideIdentity } from './start.mjs';
+
+let pass = 0;
+let fail = 0;
+const ok = (n, c) => { c ? pass += 1 : fail += 1; console.log(`${c ? '✅' : '❌'} ${n}`); };
+
+const W = (over) => decideIdentity({
+  platform: 'win32', pid: 100,
+  imageName: 'node.exe', creationMs: 1_000_000,
+  pidMtimeMs: 1_000_000, meta: null,
+  defaultProfile: 'koi', defaultBinBase: 'dsh',
+  ...over,
+});
+const P = (over) => decideIdentity({
+  platform: 'posix', pid: 100,
+  cmdline: 'node /opt/dsh --profile koi', meta: null,
+  defaultProfile: 'koi', defaultBinBase: 'dsh',
+  ...over,
+});
+const goodMeta = { pid: 100, startedAt: 1_000_000, bin: '/opt/dsh', profile: 'koi' };
+
+console.log('=== Windows：meta 失效绝不判 ours（防 taskkill 误杀）===');
+ok('meta 缺失 + node.exe → uncertain', W({ meta: null }) === 'uncertain');
+ok('meta null + mtime≈创建时间 → uncertain', W({ meta: null, pidMtimeMs: 1_000_000 }) === 'uncertain');
+ok('meta 指向死 PID + mtime 对不上 → not-ours', W({
+  meta: { pid: 999, startedAt: 1_000_000, bin: '/opt/dsh', profile: 'koi' },
+  pidMtimeMs: 1_000_000, creationMs: 2_000_000,
+}) === 'not-ours');
+ok('meta 指向死 PID + 无 mtime → uncertain', W({
+  meta: { pid: 999, startedAt: 1_000_000 },
+  pidMtimeMs: NaN,
+}) === 'uncertain');
+ok('meta JSON 损坏（null）→ uncertain', W({ meta: null, pidMtimeMs: NaN }) === 'uncertain');
+
+console.log('=== Windows：meta 能绑定本 PID 时按创建时间判定 ===');
+ok('绑定 + 创建时间一致（±5s）→ ours', W({ meta: goodMeta }) === 'ours');
+ok('绑定 + 创建时间差 >5s → not-ours', W({ meta: goodMeta, creationMs: 1_020_000 }) === 'not-ours');
+ok('绑定 + startedAt=0 → uncertain', W({ meta: { ...goodMeta, startedAt: 0 } }) === 'uncertain');
+ok('绑定 + startedAt=null → uncertain', W({ meta: { ...goodMeta, startedAt: null } }) === 'uncertain');
+ok('绑定 + 创建时间取不到 → uncertain', W({ meta: goodMeta, creationMs: NaN }) === 'uncertain');
+ok('映像名不是本实例 → not-ours', W({ meta: goodMeta, imageName: 'notepad.exe' }) === 'not-ours');
+
+console.log('=== POSIX：meta.pid 过期但 bin/profile 仍是指纹（防双实例）===');
+ok('stale meta + 自定义 bin/profile 能认出 → ours', P({
+  meta: { pid: 888, bin: '/opt/runner', profile: 'koi2' },
+  cmdline: 'node /opt/runner --profile koi2',
+}) === 'ours');
+ok('meta 缺失 + 默认 dsh/koi → ours', P({ meta: null }) === 'ours');
+ok('profile 前缀不误匹配（koi vs koi2）→ not-ours', P({
+  meta: { pid: 100, bin: '/opt/dsh', profile: 'koi' },
+  cmdline: 'node /opt/dsh --profile koi2',
+}) === 'not-ours');
+ok('stale meta 的自定义 profile 与命令行不符 → not-ours', P({
+  meta: { pid: 888, bin: '/opt/dsh', profile: 'koi2' },
+  cmdline: 'node /opt/dsh --profile koi',
+}) === 'not-ours');
+ok('bin 不符 → not-ours', P({
+  meta: { pid: 888, bin: '/opt/runner', profile: 'koi2' },
+  cmdline: 'node /opt/other --profile koi2',
+}) === 'not-ours');
+ok('命令行读不到 → uncertain', P({ cmdline: '' }) === 'uncertain');
+
+console.log(`\n${pass} 通过 / ${fail} 失败`);
+process.exit(fail > 0 ? 1 : 0);
