@@ -27,13 +27,24 @@ ok('meta 缺失 + node.exe → uncertain', W({ meta: null }) === 'uncertain');
 ok('meta null + mtime≈创建时间 → uncertain', W({ meta: null, pidMtimeMs: 1_000_000 }) === 'uncertain');
 ok('meta 指向死 PID + mtime 对不上 → not-ours', W({
   meta: { pid: 999, startedAt: 1_000_000, bin: '/opt/dsh', profile: 'koi' },
-  pidMtimeMs: 1_000_000, creationMs: 2_000_000,
+  pidMtimeMs: 1_000_000, creationMs: 1_020_000,
 }) === 'not-ours');
 ok('meta 指向死 PID + 无 mtime → uncertain', W({
   meta: { pid: 999, startedAt: 1_000_000 },
   pidMtimeMs: NaN,
 }) === 'uncertain');
 ok('meta JSON 损坏（null）→ uncertain', W({ meta: null, pidMtimeMs: NaN }) === 'uncertain');
+// 九轮复审 P1：mtime 只会「变晚」（touch/备份/时钟偏差）。晚于创建时间或未来一律 uncertain，
+// 只有「文件明显早于进程创建」才是 PID 复用证据。
+ok('mtime 比创建时间晚 10s（被 touch）→ uncertain', W({
+  meta: null, pidMtimeMs: 1_010_000, creationMs: 1_000_000,
+}) === 'uncertain');
+ok('mtime 位于未来 → uncertain', W({
+  meta: null, pidMtimeMs: 9_999_999, creationMs: 1_000_000,
+}) === 'uncertain');
+ok('mtime 比创建时间早 10s（PID 复用）→ not-ours', W({
+  meta: null, pidMtimeMs: 1_000_000, creationMs: 1_020_000,
+}) === 'not-ours');
 
 console.log('=== Windows：meta 能绑定本 PID 时按创建时间判定 ===');
 ok('绑定 + 创建时间一致（±5s）→ ours', W({ meta: goodMeta }) === 'ours');
@@ -42,6 +53,11 @@ ok('绑定 + startedAt=0 → uncertain', W({ meta: { ...goodMeta, startedAt: 0 }
 ok('绑定 + startedAt=null → uncertain', W({ meta: { ...goodMeta, startedAt: null } }) === 'uncertain');
 ok('绑定 + 创建时间取不到 → uncertain', W({ meta: goodMeta, creationMs: NaN }) === 'uncertain');
 ok('映像名不是本实例 → not-ours', W({ meta: goodMeta, imageName: 'notepad.exe' }) === 'not-ours');
+// P3：Windows 反斜杠路径的 basename 不能依赖宿主平台。
+ok('Windows 反斜杠 bin 能正确取 basename', W({
+  meta: { pid: 100, startedAt: 1_000_000, bin: 'C:\\\\Tools\\\\runner.exe', profile: 'koi' },
+  imageName: 'runner.exe',
+}) === 'ours');
 
 console.log('=== POSIX：meta.pid 过期但 bin/profile 仍是指纹（防双实例）===');
 ok('stale meta + 自定义 bin/profile 能认出 → ours', P({

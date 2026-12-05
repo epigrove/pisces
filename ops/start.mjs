@@ -19,7 +19,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, writeFileSync, writeSync, mkdirSync, openSync, statSync, rmSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
 
@@ -148,7 +148,8 @@ function collectInstance() {
         const n = Number(line.trim());
         if (!Number.isFinite(n) || n <= 0 || !isAlive(n)) continue;
         const cmd = cmdlineOf(n);
-        if (cmd.includes(`--profile ${PROFILE}`) && /\b(node|dsh)\b/.test(cmd)) set.add(n);
+        // 九轮复审 P1：与 decideIdentity 共用 token 边界判据——`--profile koi` 不得命中 `koi2`。
+        if (isProfileInCmdline(cmd, PROFILE) && /\b(node|dsh)\b/.test(cmd)) set.add(n);
       }
     }
   }
@@ -190,6 +191,13 @@ function cmdlineOf(pid) {
 
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** 取路径末段，同时认 POSIX 与 Windows 分隔符（decideIdentity 的平台无关性依赖它）。 */
+const baseNameOf = (p) => String(p ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
+
+/** `--profile <name>` 的 token 边界匹配（koi 不匹配 koi2）。collectInstance 与 decideIdentity 共用。 */
+const isProfileInCmdline = (cmdline, profile) =>
+  new RegExp(`--profile[ =]${escapeRe(profile)}(?:\\s|$)`).test(String(cmdline ?? ''));
+
 /**
  * 纯函数：由信号判定 PID 归属（2026-12-05 八轮复审后的收口设计）。
  *
@@ -220,7 +228,7 @@ export function decideIdentity({
   const metaProfile = meta && typeof meta.profile === 'string' && meta.profile.trim() !== '' ? meta.profile.trim() : '';
   const metaBin = meta && typeof meta.bin === 'string' && meta.bin.trim() !== '' ? meta.bin.trim() : '';
   const profile = metaProfile || defaultProfile;
-  const binBase = (metaBin ? basename(metaBin) : defaultBinBase).toLowerCase();
+  const binBase = (metaBin ? baseNameOf(metaBin) : defaultBinBase).toLowerCase();
 
   if (platform === 'win32') {
     if (!imageName) return 'uncertain'; // tasklist 失败/取不到 → 不猜
@@ -233,20 +241,20 @@ export function decideIdentity({
       if (!Number.isFinite(creationMs)) return 'uncertain';
       return Math.abs(creationMs - meta.startedAt) <= 5000 ? 'ours' : 'not-ours';
     }
-    // meta 无法绑定本 PID：绝不给 ours。mtime 与创建时间都拿得到且差得远 → 可判 PID 复用；
-    // 其余一律 uncertain（--status/--stop/--daemon 都会停下等人工确认，不会杀错进程树）。
+    // meta 无法绑定本 PID：绝不给 ours。
+    // 九轮复审 P1：mtime 只会「变晚」（touch/备份/同步/时钟偏差），只有「文件明显早于进程创建」
+    // 才是 PID 复用的证据；mtime 晚于创建时间或位于未来一律 uncertain，不能 fail-open 起双实例。
     if (Number.isFinite(pidMtimeMs) && pidMtimeMs > 0 && Number.isFinite(creationMs)) {
-      return Math.abs(creationMs - pidMtimeMs) > 10000 ? 'not-ours' : 'uncertain';
+      return creationMs - pidMtimeMs > 10000 ? 'not-ours' : 'uncertain';
     }
     return 'uncertain';
   }
 
   if (!cmdline) return 'uncertain'; // 读不到命令行不猜测
   // 用 token 边界匹配，避免 profile "koi" 误匹配 "koi2"。
-  const profileRe = new RegExp(`--profile[ =]${escapeRe(profile)}(?:\\s|$)`);
   const binRe = new RegExp(`(^|[\\\\/\\s])${escapeRe(binBase)}(?:\\s|$)`);
   const dshRe = /(^|[\\/\s])dsh(?:\.cmd|\.exe)?(?:\s|$)/;
-  return profileRe.test(cmdline) && (binRe.test(cmdline) || dshRe.test(cmdline)) ? 'ours' : 'not-ours';
+  return isProfileInCmdline(cmdline, profile) && (binRe.test(cmdline) || dshRe.test(cmdline)) ? 'ours' : 'not-ours';
 }
 
 /** 采集运行时信号并做身份判定。采集失败一律落入 uncertain，绝不猜测。 */
@@ -260,12 +268,22 @@ function pidStatus(pid) {
   if (process.platform === 'win32') {
     let imageName = null;
     let creationMs = NaN;
-    const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 5000 });
+    const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 3000 });
     if (!r.error && r.status === 0) {
       imageName = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim() || null;
     }
-    const ct = spawnSync('powershell', ['-NoProfile', '-Command', `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if($p){([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()}`], { encoding: 'utf8', timeout: 8000 });
-    if (!ct.error && ct.status === 0) creationMs = Number(String(ct.stdout ?? '').trim());
+    // 只有映像名可能是本实例时才查创建时间（PowerShell 启动慢，stop 轮询里要少跑）。
+    const metaBinBase = baseNameOf(readMeta()?.bin ?? '').toLowerCase();
+    const plausible = imageName && ['node.exe', 'cmd.exe', 'dsh.exe', metaBinBase].filter(Boolean).includes(imageName.toLowerCase());
+    if (plausible) {
+      const ct = spawnSync('powershell', ['-NoProfile', '-Command', `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if($p){([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()}`], { encoding: 'utf8', timeout: 6000 });
+      const out = String(ct.stdout ?? '').trim();
+      // 九轮复审 P2：空输出是采集失败，必须是 NaN——Number('') 会得到 0，反而走成 not-ours。
+      if (!ct.error && ct.status === 0 && out !== '') {
+        const n = Number(out);
+        if (Number.isFinite(n) && n > 0) creationMs = n;
+      }
+    }
     return decideIdentity({ platform: 'win32', pid, meta, pidMtimeMs, imageName, creationMs });
   }
   return decideIdentity({ platform: 'posix', pid, meta, cmdline: cmdlineOf(pid) });
@@ -279,7 +297,9 @@ function stopAll() {
   console.log(`停止旧实例: ${pids.join(' ')}`);
   for (const p of pids) killPid(p, false); // POSIX SIGTERM；Windows taskkill /F /T
   // 先睡再查：SIGTERM 后有瞬态退出窗口（kill(0) 仍真但命令行已空），容忍它，不当 uncertain 误判。
-  for (let i = 0; i < 20; i += 1) {
+  // 九轮复审 P2：整个等待加总时限（Windows 每次 collect 要跑 tasklist/PowerShell，20 次最坏会拖 5 分钟）。
+  const stopDeadline = Date.now() + 30000;
+  while (Date.now() < stopDeadline) {
     spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},300)'], { timeout: 1000 });
     const c = collectInstance();
     if (!c.uncertain && c.pids.length === 0) { console.log('已停止'); removePidFiles(); return true; }
@@ -342,9 +362,13 @@ function main() {
     process.exitCode = stopAll() ? 0 : 1; // 用 exitCode 保证 stdout flush
   } else if (mode === '--status') {
     const c = collectInstance();
-    // 未知≠未运行。writeSync 同步写保证退出前输出落盘（process.exit 会截断管道 stdout）。
-    if (c.uncertain) { writeSync(1, '状态无法确认（PID 文件可疑），请人工检查\n'); process.exitCode = 2; }
-    else { console.log(c.pids.length ? `运行中，PID: ${c.pids.join(' ')}` : '未运行'); console.log(`日志: ${LOG}`); }
+    // 未知≠未运行。所有分支都用 writeSync：管道捕获时 console.log 可能在退出前未落盘（CI 实测）。
+    if (c.uncertain) {
+      writeSync(1, `状态无法确认（PID 文件可疑），请人工检查；确认无实例后删除 ${PIDFILE} / ${PIDMETA} 可重置\n`);
+      process.exitCode = 2;
+    } else {
+      writeSync(1, `${c.pids.length ? `运行中，PID: ${c.pids.join(' ')}` : '未运行'}\n日志: ${LOG}\n`);
+    }
   } else if (mode === '--daemon') {
     const DSH_BIN = resolveDshBin();
     const USE_SHELL = /\.(cmd|bat)$/i.test(DSH_BIN); // Windows dsh.cmd 需经 shell

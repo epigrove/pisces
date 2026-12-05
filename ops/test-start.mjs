@@ -227,5 +227,31 @@ ok('杀掉后探活为 false', isAlive(child.pid) === false);
   } finally { try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ } }
 }
 
+// 2026-12-05 九轮复审 P1：pgrep 兜底不得把 `--profile koi2` 当成 `--profile koi`（误杀别的 agent）。
+if (process.platform !== 'win32') {
+  const T = mkdtempSync(join(tmpdir(), 'koi-profile-iso-'));
+  let decoy = null;
+  try {
+    mkdirSync(join(T, '.dsh-home'), { recursive: true });
+    const fake = makeFakeDsh(T);
+    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: fake, KOI_START_TIMEOUT_SECS: '8' };
+    const up = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
+    ok('profile隔离：真实例启动', up.status === 0);
+    const realPid = Number(readFileSync(join(T, 'koi.pid'), 'utf8').trim());
+    // 诱饵命令行含 "dsh --profile koi2"：pgrep -f 的子串会命中它，但 token 判据必须排除。
+    decoy = spawn(process.execPath, ['-e', 'setTimeout(()=>{},30000)', 'dsh', '--profile', 'koi2'], { detached: true, stdio: 'ignore' });
+    decoy.unref();
+    await new Promise((r) => setTimeout(r, 300));
+    const down = spawnSync(process.execPath, [join(here, 'start.mjs'), '--stop'], { env, encoding: 'utf8', timeout: 30000 });
+    ok('profile隔离：--stop 成功', down.status === 0);
+    await new Promise((r) => setTimeout(r, 300));
+    ok('profile隔离：真实例已停', !isAlive(realPid));
+    ok('profile隔离：koi2 诱饵未被误杀', isAlive(decoy.pid));
+  } finally {
+    if (decoy) { try { process.kill(decoy.pid, 'SIGKILL'); } catch { /* 已退出 */ } }
+    try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);
