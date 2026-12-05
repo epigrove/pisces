@@ -19,7 +19,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, writeFileSync, writeSync, mkdirSync, openSync, statSync, rmSync } from 'node:fs';
-import { basename, dirname, join, resolve, win32 } from 'node:path';
+import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
 
@@ -196,7 +196,7 @@ const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** 按目标平台取路径末段：POSIX 上反斜杠是合法文件名字符，不能当分隔符。 */
 const baseNameOf = (p, platform = process.platform) =>
-  (platform === 'win32' ? win32.basename(String(p ?? '')) : basename(String(p ?? '')));
+  (platform === 'win32' ? win32.basename(String(p ?? '')) : posix.basename(String(p ?? '')));
 
 /** `--profile <name>` 的 token 边界匹配（koi 不匹配 koi2）。collectInstance 与 decideIdentity 共用。 */
 const isProfileInCmdline = (cmdline, profile) =>
