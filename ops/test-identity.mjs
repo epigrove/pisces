@@ -45,6 +45,16 @@ ok('mtime 位于未来 → uncertain', W({
 ok('mtime 比创建时间早 10s（PID 复用）→ not-ours', W({
   meta: null, pidMtimeMs: 1_000_000, creationMs: 1_020_000,
 }) === 'not-ours');
+// 十轮复审 P1：自定义 exe + meta 丢失时，映像名不在白名单也不能直接 not-ours（会起双实例）。
+ok('runner.exe + meta 丢失 + mtime≈创建 → uncertain', W({
+  meta: null, imageName: 'runner.exe', pidMtimeMs: 1_000_000, creationMs: 1_000_000,
+}) === 'uncertain');
+ok('runner.exe + meta 丢失 + mtime 在未来 → uncertain', W({
+  meta: null, imageName: 'runner.exe', pidMtimeMs: 9_999_999, creationMs: 1_000_000,
+}) === 'uncertain');
+ok('runner.exe + meta 丢失 + mtime 早 10s+ → not-ours', W({
+  meta: null, imageName: 'runner.exe', pidMtimeMs: 1_000_000, creationMs: 1_020_000,
+}) === 'not-ours');
 
 console.log('=== Windows：meta 能绑定本 PID 时按创建时间判定 ===');
 ok('绑定 + 创建时间一致（±5s）→ ours', W({ meta: goodMeta }) === 'ours');
@@ -78,6 +88,11 @@ ok('bin 不符 → not-ours', P({
   cmdline: 'node /opt/other --profile koi2',
 }) === 'not-ours');
 ok('命令行读不到 → uncertain', P({ cmdline: '' }) === 'uncertain');
+// 十轮复审 P3：POSIX 上反斜杠是合法文件名字符，不能被当路径分隔符（否则 /opt/foo\bar 撞成 bar）。
+ok('POSIX 反斜杠文件名不被切分 → not-ours', P({
+  meta: { pid: 888, bin: '/opt/foo\\bar', profile: 'koi' },
+  cmdline: '/opt/bar --profile koi',
+}) === 'not-ours');
 
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

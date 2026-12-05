@@ -327,7 +327,8 @@ export function apply(ctx, config = {}) {
       try {
         const r = spawnSync(launcherCmd, launcherArgs('--stop'), {
           encoding: 'utf8',
-          timeout: 20000,
+          // 2026-12-05 十轮复审 P2：start.mjs 的停止预算是 30s，这里必须更长，否则会先杀掉启动器。
+          timeout: 45000,
           cwd: cfg.cwd || undefined,
           env: { ...envForKoi(), KOI_HOME },
         });
