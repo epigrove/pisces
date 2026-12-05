@@ -17,6 +17,10 @@
     }
   },
   "dependencies": {
-    "dsh-koi-chat": "workspace:*"
+    "dsh-koi-chat": "workspace:*",
+    "dsh-pisces-config": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

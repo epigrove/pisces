@@ -11,7 +11,7 @@
  * 每接一次就多一次"以为接了其实没接"的机会（`says.apply` 就是死在没进 bundles）。
  *
  * 现在的分工是**目录**而不是包：
- *   lib/rules/*.mjs   —— 纯规则，零 IO，可单测（原 dsh-koi-rules）
+ *   lib/*.mjs   —— 纯规则，零 IO，可单测（原 dsh-koi-rules）
  *   lib/says.js       —— 出口 host 层：白名单、状态行去重、退场守卫（原 dsh-koi-says）
  *   lib/selftalk-*.js —— 入口门控：这条消息该不该叫醒她（原 dsh-koi-selftalk）
  *   lib/index.js      —— 插件半边：注入出口自查段 + 打印加载状态

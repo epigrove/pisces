@@ -20,7 +20,9 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ROOT = join(REPO_ROOT, 'plugins');
+// 2026-12-03 二轮评审 P2：支持传入扫描根（便于检查器自测）；默认 plugins/。
+const rootArg = process.argv.slice(2).find((a) => !a.startsWith('--'));
+const ROOT = rootArg ? resolve(rootArg) : join(REPO_ROOT, 'plugins');
 const BASELINE = join(REPO_ROOT, 'tools', 'no-empty-catch.baseline.json');
 
 function walk(dir, out = []) {
@@ -85,7 +87,9 @@ function scan(file) {
 }
 
 const files = walk(ROOT);
-const all = files.flatMap(scan).map((h) => ({ ...h, file: relative(REPO_ROOT, h.file) }));
+// 2026-12-03 Windows 支持：基线键以正斜杠存储；Windows 的 relative() 给反斜杠，
+// 统一成正斜杠才能匹配存量基线，否则 17 条存量会被全判成新增。
+const all = files.flatMap(scan).map((h) => ({ ...h, file: relative(REPO_ROOT, h.file).replace(/\\/g, '/') }));
 
 /**
  * 基线键：**文件 + 规范化后的代码片段**，不带行号（2026-11-12 改）。

@@ -2,8 +2,6 @@
 
 中文 | [English](./README.md)
 
-[English](./README.md)
-
 一套面向两个长期运行、角色不同的 agent 的参考架构——一个主管、一个陪伴——共用一套 Cordis 插件实现持续记忆。
 
 [![CI](https://github.com/epigrove/pisces/actions/workflows/ci.yml/badge.svg)](https://github.com/epigrove/pisces/actions/workflows/ci.yml)

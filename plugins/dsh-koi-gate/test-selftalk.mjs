@@ -312,7 +312,7 @@ ok('别名含未闭合 ()[ → 初始化不抛错且按字面量命中', passed 
   const second = installSendLog(bot, (m) => logs.push(m));
   await bot.sendMarkdown({ targetId: 'g1' }, 'hi');
   let threw = false;
-  try { await bot.sendMarkdown({ targetId: 'g1' }, 'FAIL'); } catch { threw = true; }
+  try { await bot.sendMarkdown({ targetId: 'g1' }, 'FAIL'); } catch { threw = true; /* 接住下游抛错并记标志，供断言 */ }
   off();
   ok('投递日志：第一次装上返回 true', first === true);
   ok('投递日志：重复安装幂等', second === false);
@@ -341,7 +341,7 @@ ok('别名含未闭合 ()[ → 初始化不抛错且按字面量命中', passed 
   installSendLog(bot, () => { throw new Error('log sink down'); });
   let threw = false;
   let value;
-  try { value = await bot.send({ target: { targetId: 'g' }, content: 'hi' }); } catch { threw = true; }
+  try { value = await bot.send({ target: { targetId: 'g' }, content: 'hi' }); } catch { threw = true; /* 接住下游抛错并记标志，供断言 */ }
   ok('日志 sink 抛错时：发送依然成功', threw === false && value === 'sent');
 }
 // ── 流式路径也要有记录 ─────────────────────────────────────

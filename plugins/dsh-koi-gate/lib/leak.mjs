@@ -42,7 +42,7 @@ export function setWhitelistLoader(fn) {
 
 function whitelist() {
   let raw = [];
-  try { raw = whitelistLoader() ?? []; } catch { raw = []; }
+  try { raw = whitelistLoader() ?? []; } catch { raw = []; /* 白名单读不到就当空 */ }
   if (!Array.isArray(raw)) return [];
   const now = Date.now();
   return raw

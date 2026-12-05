@@ -4,7 +4,7 @@
 #   前台：./ops/start.sh（调试用）
 #
 # 所有外部路径都可以用环境变量覆盖；明确配置了却不存在时直接失败，不再静默忽略：
-#   KOI_HOME               数据根（默认：本脚本所在包根）
+#   KOI_HOME               数据根（默认：$HOME；2026-12-03 二轮复审 P3 更正注释）
 #   KOI_DSH_HOME           DSH home（默认：$KOI_HOME/.dsh-home）
 #   KOI_PROFILE_NAME       profile 名（默认：koi）
 #   KOI_WORKDIR            DSH 工作目录（默认：$KOI_HOME）
@@ -15,7 +15,8 @@
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
-ROOT="${KOI_HOME:-$(cd "$(dirname "$SELF")/.." && pwd)}"
+# 2026-12-03 二轮评审 P1：数据根默认 $HOME，与插件/guardian 一致（原默认代码根会制造 KOI_HOME 分叉）。
+ROOT="${KOI_HOME:-$HOME}"
 DSH_HOME="${KOI_DSH_HOME:-$ROOT/.dsh-home}"
 WORKDIR="${KOI_WORKDIR:-$ROOT}"
 PROFILE="${KOI_PROFILE_NAME:-koi}"

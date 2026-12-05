@@ -4,7 +4,7 @@ import { readAll, readAllSafe, append, unread, lastIndexOf, idOf } from './lib/c
 import { rmSync, mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 // 2026-11-13 review：原来写死 /tmp/storetest，并发跑会互删。
 const D = mkdtempSync(join(tmpdir(), 'koi-test-store-'));
-process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch {} });
+process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch { /* 兜底忽略：清理/读取失败不影响主流程 */ } });
 const f=D+'/chat.jsonl';
 let p=0,fl=0;
 const eq=(n,g,w)=>{const ok=JSON.stringify(g)===JSON.stringify(w);ok?p++:fl++;console.log(`${ok?'✅':'❌'} ${n}${ok?'':` got ${JSON.stringify(g)}`}`)};

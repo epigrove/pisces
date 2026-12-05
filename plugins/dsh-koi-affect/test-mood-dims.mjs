@@ -14,7 +14,7 @@ import {
 // 2026-11-13 review：原来写死 /tmp/moodtest，两个人（或两个 CI job）同时跑就互删。
 // 用 mkdtemp 拿唯一目录，退出时自己清。
 const D = mkdtempSync(join(tmpdir(), 'koi-test-mood-'));
-process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch {} });
+process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch { /* 兜底忽略：清理/读取失败不影响主流程 */ } });
 let pass=0, fail=0;
 function eq(n,g,w) {
   const ok = JSON.stringify(g)===JSON.stringify(w);
@@ -59,12 +59,15 @@ eq('重载后还在', m2.current().length, 3);
   const F = mkdtempSync(join(tmpdir(), 'koi-test-md-writefail-'));
   const failing = new MoodDims({ dir: F });
   eq('写失败前先建立可写索引', failing.add({ mood: '平静', delta: 0.2 }).ok, true);
-  chmodSync(F, 0o500);
+  // 2026-12-03 跨平台制造写失败：把目录换成同名文件（Windows 不认 POSIX 写位，chmod 无效）。
+  rmSync(F, { recursive: true, force: true });
+  writeFileSync(F, 'not-a-dir');
   let failed;
   try {
     failed = failing.add({ mood: '烦躁', delta: -0.4, why: '目录不可写' });
   } finally {
-    chmodSync(F, 0o700);
+    rmSync(F, { force: true });
+    mkdirSync(F, { recursive: true });
   }
   eq('多维心情写失败返回失败', failed.ok, false);
   eq('多维心情写失败消息不冒充记下', failed.message.includes('没记下'), true);

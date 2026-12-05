@@ -25,5 +25,8 @@
   "dependencies": {
     "dsh-koi-decay": "workspace:*",
     "dsh-pisces-config": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

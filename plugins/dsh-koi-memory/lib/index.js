@@ -372,7 +372,7 @@ P4 = 手机号
 /**
  * 静默失败计数器（2026-11-07）。
  *
- * 背景：这份代码里有十几处 `catch { /* 忽略 *\/ }`，出错时什么都不留——
+ * 背景：这份代码里有十几处空 catch（出错时什么都不留）——
  * 存储写失败、坏行跳过、长记忆截断，全都无声无息。
  * 「文档只在施工时骗人，噪声过滤器每天都在骗」——出问题看不见，比出问题更糟。
  *
@@ -1014,7 +1014,7 @@ export class ShortTerm {
         try {
           text = readFileSync(join(this.dir, name), 'utf8');
         } catch {
-          continue;
+          continue; /* 坏行/单条读不到就跳过 */
         }
         for (const line of text.split('\n')) {
           if (line.trim() === '') continue;

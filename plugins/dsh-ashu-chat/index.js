@@ -15,8 +15,8 @@
  *   「在**宿主侧**新建一个会话并固定为投递目标」——agent 的消息会进这个会话，
  *   面板显示的是同一条通道的内容。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { loadKey, sign } from 'dsh-koi-chat/lib/sign.js';
@@ -35,9 +35,34 @@ function httpError(statusCode, message) {
   return err;
 }
 
+/**
+ * 2026-12-03 二轮评审 P1：下载边界判定。
+ * 原来只做 `abs.startsWith(root + '/')` 字符串前缀：① 不解析 realpath，workspace 内软链
+ * 可读到任意外部文件；② Windows 下 join 产生反斜杠而前缀用 '/'，合法下载也 403。
+ * 改为收窄到 uploads 目录 + realpath + relative() 判边界（跨平台、防软链逃逸）。
+ */
+export function resolveUpload(dataDir, rel) {
+  const root = join(dataDir, 'workspace', 'uploads');
+  const abs = resolve(dataDir, String(rel ?? ''));
+  let realRoot;
+  let realAbs;
+  let realWs;
+  try { realWs = realpathSync(join(dataDir, 'workspace')); } catch { return { ok: false, status: 404, reason: 'workspace not ready' }; }
+  try { realRoot = realpathSync(root); } catch { return { ok: false, status: 404, reason: 'uploads not ready' }; }
+  // 2026-12-03 二轮复审 P1：uploads 根**自身**不得软链逃逸出 workspace，否则外部目录成了可信根。
+  const rootRel = relative(realWs, realRoot);
+  if (rootRel === '' || rootRel.startsWith('..') || isAbsolute(rootRel)) return { ok: false, status: 403, reason: 'uploads root out of scope' };
+  try { realAbs = realpathSync(abs); } catch { return { ok: false, status: 404, reason: 'not found' }; }
+  const rp = relative(realRoot, realAbs);
+  if (rp === '' || rp.startsWith('..') || isAbsolute(rp)) return { ok: false, status: 403, reason: 'out of scope' };
+  return { ok: true, abs: realAbs };
+}
+
 export function apply(ctx, config = {}) {
   // 部署位置走配置 / KOI_HOME；都没有时按「同一台机器上 koi 的家目录」推
-  const KOI = String(config.koiHome || process.env.KOI_HOME || join(homedir(), 'koi'));
+  // 2026-12-03 review F1：兜底改为 homedir()，与 chat 写入的 $HOME/.koi 及其余插件一致。
+  // 原来落 $HOME/koi，未设 KOI_HOME 时面板读不到 chat 写的通道。依赖旧兜底请显式设 KOI_HOME。
+  const KOI = String(config.koiHome || process.env.KOI_HOME || homedir());
   const DATA = join(KOI, '.koi');
   const CHAT = join(DATA, 'chat.jsonl');
   // 她读白名单里有 workspace，所以文件放这里她就能 read 到
@@ -216,14 +241,12 @@ export function apply(ctx, config = {}) {
         try {
           const url = new URL(q.url, 'http://localhost');
           const rel = String(url.searchParams.get('rel') ?? '');
-          const abs = join(DATA, rel);
-          const root = join(DATA, 'workspace');
-          if (!abs.startsWith(root + '/')) return send(s, 403, { error: 'out of scope' });
-          if (!existsSync(abs)) return send(s, 404, { error: 'not found' });
-          const buf = readFileSync(abs);
+          const checked = resolveUpload(DATA, rel);
+          if (!checked.ok) return send(s, checked.status, { error: checked.reason });
+          const buf = readFileSync(checked.abs);
           s.writeHead(200, {
             'Content-Type': 'application/octet-stream',
-            'Content-Disposition': `attachment; filename="${encodeURIComponent(abs.split('/').pop())}"`,
+            'Content-Disposition': `attachment; filename="${encodeURIComponent(basename(checked.abs))}"`,
             'Cache-Control': 'no-store',
           });
           s.end(buf);

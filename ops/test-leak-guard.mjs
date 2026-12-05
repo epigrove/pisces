@@ -35,6 +35,7 @@ allow('随便说一句', { target: 'c2c' });
 ok('到期条目被清理', JSON.parse(readFileSync(join(D,'.koi','outbound-whitelist.json'),'utf8')).every(e=>e.w!=='过期词'));
 
 ok('退场首次放行', guardExit('睡了','g')===false);
+// 2026-12-03 二轮复审 P2：复合退场语（已知退场子句逗号连接）恢复判定；原断言改回。
 ok('同日睡类变体丢', guardExit('睡了，睡到天亮','g')===true);
 ok('leave 首次放行', guardExit('告辞','g')===false);
 ok('同日 leave 同类丢', guardExit('退下了','g')===true);

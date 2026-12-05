@@ -9,11 +9,12 @@
  *   3. 落到阈值的算法
  *   4. 三态和渲染
  */
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const m = await import(join(here, 'lib/impression.js'));
+// 2026-12-03 Windows 支持：绝对路径动态 import 必须转 file:// URL（Windows 盘符会被当协议）。
+const m = await import(pathToFileURL(join(here, 'lib/impression.js')).href);
 const {
   weight, dayAtWeight, alphaFromHalfLife, alphaForThreshold,
   score, validateCurve, validateDelta, describeCurve,

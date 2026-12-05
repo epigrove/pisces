@@ -293,7 +293,8 @@ export function pickAgent(list, opts = {}) {
 }
 
 export function apply(ctx, config = {}) {
-  const KOI = String(config.koiHome || process.env.KOI_HOME || join(homedir(), 'koi'));
+  // 2026-12-03 review F1：兜底改为 homedir()，与其余插件一致（原来落 $HOME/koi）。
+  const KOI = String(config.koiHome || process.env.KOI_HOME || homedir());
   const OVERRIDE = join(KOI, '.koi', 'ashu-config.json');
   const MY_PROFILE = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'profiles', 'web', 'cordis.patch.yml');
   const log = (m) => console.log(`[pisces] ${m}`);

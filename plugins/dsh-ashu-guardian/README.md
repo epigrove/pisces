@@ -28,7 +28,7 @@ Direct systemd supervision was rejected after the peer's `spill-local` failed wi
 | Key | Default | Purpose |
 |---|---|---|
 | `enabled` | `true` | Disable all guardian behavior when set to `false`. |
-| `script` | `${KOI_HOME}/ops/start.sh` when omitted; the bundle sets it to `''` | Launcher invoked as `script --daemon`. An empty value disables adoption. |
+| `script` | `KOI_START_SCRIPT` or the code root's `ops/start.sh` when omitted; the bundle sets it to `''` | Launcher invoked as `script --daemon`. An empty value disables adoption. |
 | `cwd` | `$KOI_WORKDIR`, then `$HOME/workspace` | Working directory for the launcher. |
 | `intervalMs` | `60000` | Health-check interval in milliseconds, clamped to 15,000–3,600,000. |
 | `adopt` | `true` | Launch the peer when it is absent; forced off when `script` is empty. |

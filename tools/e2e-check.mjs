@@ -14,15 +14,18 @@
  * 一条「外部改的」印象和一句「再记一条」特征。跑一次就污染。
  * 这个开关能提供的信息（真实数据形状），下面的临时目录拷贝已经给了。
  */
-import { rmSync, mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { rmSync, mkdirSync, mkdtempSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { apply as lexApply } from '../plugins/dsh-koi-lexicon/lib/index.js';
 import { apply as affApply } from '../plugins/dsh-koi-affect/lib/index.js';
 
 // 2026-11-12：只跑临时副本。真实数据只读、只拷贝，**永不写回**。
 const SRC = (process.env.KOI_HOME ?? homedir()) + '/.koi';
-const D = '/tmp/e2e-check/.koi';
-rmSync('/tmp/e2e-check', { recursive: true, force: true });
+// 2026-12-03 Windows 支持：用 tmpdir() 而非硬编 /tmp（跨平台、并发安全）。
+const E2E_ROOT = mkdtempSync(join(tmpdir(), 'koi-e2e-check-'));
+const D = join(E2E_ROOT, '.koi');
+process.on('exit', () => { try { rmSync(E2E_ROOT, { recursive: true, force: true }); } catch { /* 清理失败忽略 */ } });
 mkdirSync(D, { recursive: true });
 for (const f of ['profile.core.md', 'profile.persona.md', 'lexicon.json', 'affect.json']) {
   try {

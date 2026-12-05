@@ -39,7 +39,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import * as store from './chat-store.js';
 import * as sign from './sign.js';
 import { setup as setupIterate } from './iterate.js';
@@ -810,7 +810,7 @@ export function apply(ctx, config) {
   function startWatcher() {
     try {
       const dir = dirname(chatFile);
-      const base = chatFile.split('/').pop();
+      const base = basename(chatFile); // 2026-12-03 Windows：跨平台取文件名
       let timer = null;
       chatWatcher = watch(dir, (event, filename) => {
         if (filename && String(filename) !== base) return;

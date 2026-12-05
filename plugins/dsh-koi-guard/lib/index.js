@@ -35,7 +35,7 @@
  */
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, normalize, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve } from 'node:path';
 
 export const name = 'koi-guard';
 export const inject = ['tools'];
@@ -53,15 +53,29 @@ export function apply(ctx, config) {
    * 但 .koi 下实际是 `profile.persona.md` / `profile.core.md` / `lexicon.json` 三个**文件**，
    * 没有 `persona` 和 `lexicon` 目录。默认值等于全指向不存在的位置。
    */
-  const allow = (config?.allow ?? ['workspace', 'profile.persona.md', 'profile.core.md', 'lexicon.json']).map((d) =>
-    isAbsolute(d) ? normalize(d) : normalize(join(home, d)),
-  );
+  // 2026-12-03 review F2：白名单根解析到真实路径，修复软链 home（macOS /tmp）下全被拦。
+  // 2026-12-03 二轮评审 P1：但不能顺手放宽边界——若白名单根**自身**是软链且指向 home 外，
+  // 跟随它等于把外部目录纳入白名单（main 原本拦）。所以：解析 home 祖先软链以对齐真实路径，
+  // 但相对 home 的根，其真实路径必须仍在 realHome 内；逃逸则弃用该根并告警。
+  const realHome = resolveReal(home);
+  function safeRoot(d) {
+    const literal = isAbsolute(d) ? normalize(d) : normalize(join(home, d));
+    const real = resolveReal(literal);
+    if (!isAbsolute(d) && real !== realHome && !inside(real, realHome)) {
+      console.log(`[koi-guard] 白名单根「${d}」自身软链指向 home 外（${real}），拒绝该根`);
+      return null;
+    }
+    return real;
+  }
+  const allow = (config?.allow ?? ['workspace', 'profile.persona.md', 'profile.core.md', 'lexicon.json'])
+    .map(safeRoot)
+    .filter((x) => x !== null);
 
   /** 显式拒绝：凭据、环境变量、会话、聊天记录 */
   // 2026-11-17 补 chat.key：签名密钥。原来只在 denyFile 之外——
   // 一旦把 .koi 整个放开读，就能拿到密钥并伪造消息。
-  const denyFile = /(^|\/)(\.env|\.credentials\.yaml|chat\.jsonl|chat\.key)$/i;
-  const denyDir = /(^|\/)(sessions|storages)(\/|$)/i;
+  const denyFile = /(^|[\\/])(\.env|\.credentials\.yaml|chat\.jsonl|chat\.key)$/i;
+  const denyDir = /(^|[\\/])(sessions|storages)([\\/]|$)/i;
 
   function inside(p, root) {
     const rel = relative(root, p);
@@ -111,13 +125,16 @@ export function apply(ctx, config) {
    * 这里自己走一遍：每段都先 realpath（跟随软链），`..` 作用在**已解析的真实路径**上。
    */
   function resolveReal(p) {
-    const abs = isAbsolute(p) ? p : `${base}/${p}`;
-    const parts = abs.split('/').filter((x) => x !== '');
-    let cur = '/';
-    for (const seg of parts) {
+    // 2026-12-03 Windows 支持：用 path.parse 取根（POSIX '/'，Windows 'C:\' 或 UNC），
+    // 段分隔同时认 / 与 \，逐段 realpath。不再硬编 '/'，跨平台一致。
+    const abs = isAbsolute(p) ? p : resolve(base, p);
+    const { root } = parse(abs);
+    let cur = root;
+    const rest = abs.slice(root.length);
+    for (const seg of rest.split(/[\\/]/).filter((x) => x !== '')) {
       if (seg === '.') continue;
       if (seg === '..') { cur = dirname(cur); continue; }
-      const next = cur === '/' ? `/${seg}` : `${cur}/${seg}`;
+      const next = join(cur, seg);
       try {
         cur = realpathSync(next);
       } catch {
@@ -159,9 +176,12 @@ export function apply(ctx, config) {
         return `「${raw}」不在我能读的范围里。`;
       }
     }
-    for (const ps of pairs) {
-      const allInside = ps.every((x) => allow.some((root) => x === root || inside(x, root)));
-      if (allInside) return undefined;
+    // 2026-12-03 review F2：白名单根已是真实路径，放行只看**真实访问路径**是否落在真实根内。
+    // resolveReal 已逐段跟随软链并在真实路径上处理 ..，穿越仍被拦；字面路径不再单独参与放行，
+    // 否则软链 home 下字面路径永远匹配不上真实根（deny 检查仍同时看字面与真实）。
+    for (const rawPath of rawCandidates) {
+      const real = resolveReal(rawPath);
+      if (allow.some((root) => real === root || inside(real, root))) return undefined;
     }
     return `只能读 ${allow.join('、')} 下面的文件。`;
   }
@@ -239,7 +259,7 @@ export function apply(ctx, config) {
         const rawStr = String(raw);
         const rawTarget = isAbsolute(rawStr) ? rawStr : `${cwd}/${rawStr}`;
         const target = normalize(rawTarget);
-        const writable = normalize(join(home, 'workspace'));
+        const writable = safeRoot('workspace');
         /**
          * 2026-11-17 codex review P2：不能只 realpath 目标本身。
          * write 的目标**通常还不存在**，此时 realOrNull 返回 null，会退回字面路径；
@@ -256,6 +276,7 @@ export function apply(ctx, config) {
          * 而内核实际解析到白名单外 → 写规则被绕过（读规则已修，写规则漏了）。
          */
         const real = resolveReal(rawTarget);
+        if (!writable) return { ok: false, why: '可写根不安全（workspace 软链逃逸到 home 外）', hint: 'workspace 根指向 home 外，拒绝写入。' };
         const ok = real === writable || inside(real, writable);
         return ok ? { ok: true } : { ok: false, why: `不在可写范围（只有 workspace）`, hint: `只能在 ${writable} 下写。` };
       },

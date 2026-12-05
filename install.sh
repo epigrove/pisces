@@ -81,6 +81,30 @@ else
   die "有「用了没导入」的引用（见上）"
 fi
 
+# 相对 import 目标必须存在（2026-12-03 review F5/F7：补 node --check 与内建名检查都查不到的那格）
+if node "$REPO/tools/check-imports.mjs" >/dev/null 2>&1; then
+  ok "相对 import 解析检查通过"
+else
+  node "$REPO/tools/check-imports.mjs" | tail -12
+  die "有相对 import 指向不存在的文件（见上）"
+fi
+
+# 端到端集成检查（真实会走的路径：记描述/印象/心情/并发写/注入）
+if node "$REPO/tools/e2e-check.mjs" >/dev/null 2>&1; then
+  ok "端到端集成检查通过"
+else
+  node "$REPO/tools/e2e-check.mjs" | tail -12
+  die "端到端集成检查失败（见上）"
+fi
+
+# 空 catch 违禁品（基线门控：存量豁免，新增即拦）
+if node "$REPO/tools/no-empty-catch.mjs" >/dev/null 2>&1; then
+  ok "空 catch 检查通过"
+else
+  node "$REPO/tools/no-empty-catch.mjs" | tail -12
+  die "有新的空 catch 违禁品（见上）"
+fi
+
 # 文档规范（成对的中英文件、切换行位置/格式、代码围栏、标题层级、链接）
 if node "$REPO/tools/markdown-style.mjs" --root "$REPO" >/dev/null 2>&1; then
   ok "Markdown 规范检查通过"
@@ -95,28 +119,26 @@ info "4/4 跑测试"
 TOTAL=0
 FAILED=0
 CRASHED=0
-for t in "$REPO"/plugins/*/test-*.mjs "$REPO"/ops/test-*.mjs; do
+for t in "$REPO"/plugins/*/test-*.mjs "$REPO"/ops/test-*.mjs "$REPO"/tools/test-*.mjs; do
   [ -f "$t" ] || continue
   # 2026-11-26 修「假绿」：原来只取最后一行文本、不看退出码。
   # 测试在打印汇总**之前**崩掉时，通过/失败两个数都解析不出来，于是被算成"没有失败"，
   # 最后照样打印"全部通过"——所有后续验证都会建立在这个假结论上。
-  if ! OUT="$(node "$t" 2>&1)"; then
-    echo "  ❌ $(basename "$(dirname "$t")")/$(basename "$t")：测试进程非零退出"
-    printf '%s\n' "$OUT" | tail -8 | sed 's/^/     /'
-    CRASHED=$((CRASHED + 1))
-    continue
-  fi
+  # 2026-12-03 review F9：非零退出但能解析出汇总的，是「断言失败」不是「没跑完」。
+  # 原来一律计 CRASHED，汇总会显示「0 个失败、1 个没跑完」，掩盖真实的失败条数。
+  # 仍保留 2026-11-26 的防假绿：非零退出绝不算通过（无汇总才计 CRASHED）。
+  if OUT="$(node "$t" 2>&1)"; then RC=0; else RC=1; fi
   SUMMARY="$(printf '%s\n' "$OUT" | grep -E '[0-9]+ 通过 / [0-9]+ 失败' | tail -1)"
   if [ -z "$SUMMARY" ]; then
-    echo "  ❌ $(basename "$(dirname "$t")")/$(basename "$t")：没有输出「N 通过 / M 失败」汇总"
-    printf '%s\n' "$OUT" | tail -5 | sed 's/^/     /'
+    echo "  ❌ $(basename "$(dirname "$t")")/$(basename "$t")：测试进程非零退出或没有输出「N 通过 / M 失败」汇总"
+    printf '%s\n' "$OUT" | tail -8 | sed 's/^/     /'
     CRASHED=$((CRASHED + 1))
     continue
   fi
   N="$(printf '%s' "$SUMMARY" | grep -oE '[0-9]+ 通过' | grep -oE '[0-9]+')"
   F="$(printf '%s' "$SUMMARY" | grep -oE '[0-9]+ 失败' | grep -oE '[0-9]+')"
   TOTAL=$((TOTAL + ${N:-0}))
-  if [ "${F:-0}" != "0" ]; then
+  if [ "$RC" != "0" ] || [ "${F:-0}" != "0" ]; then
     echo "  ❌ $(basename "$(dirname "$t")")/$(basename "$t")：$SUMMARY"
     FAILED=$((FAILED + 1))
   fi
@@ -138,5 +160,5 @@ cat <<EOF
   docs/CHANNEL.md                   怎么接自己的通道（QQ 之外）
 
 注意：本仓库只是插件集，**不含任何真实数据**。
-你自己跑起来后，数据会写在 \$KOI_HOME 下（默认当前工作目录）。
+你自己跑起来后，数据会写在 \$KOI_HOME/.koi 下（未设 KOI_HOME 时默认 \$HOME/.koi）。
 EOF

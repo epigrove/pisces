@@ -1,0 +1,7 @@
+# 2026-12-03 Windows 支持：强制文本文件以 LF 检出。
+# Windows 的 git 默认 core.autocrlf=true 会把 LF 转 CRLF，导致 markdown-style
+# 的「禁 CRLF」全红、.sh 在 Git Bash 下出错。统一 LF，跨平台一致。
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

@@ -133,7 +133,7 @@ function readChats(shortDir, { days = 3, limit = 60, maxChars = 80 } = {}) {
     try {
       text = readFileSync(join(shortDir, name), 'utf8');
     } catch {
-      continue;
+      continue; /* 坏行/单条读不到就跳过 */
     }
     for (const line of text.split('\n')) {
       if (line.trim() === '') continue;

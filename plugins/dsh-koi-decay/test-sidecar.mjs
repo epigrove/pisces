@@ -58,6 +58,9 @@ corruptTest: {
 }
 
 backupFailureTest: {
+if (process.platform === 'win32') {
+  console.log('⏭️ 备份失败用例跳过（Windows 不认 POSIX 写位；失败处理由 ubuntu/macos CI 覆盖）');
+} else {
   const dir = join(D, 'backup-failure');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'index.json');
@@ -85,6 +88,7 @@ backupFailureTest: {
   ok('备份失败时拒绝 touch 覆盖', touchError instanceof Error);
   ok('备份失败后原坏文件保持不变', readFileSync(file, 'utf8') === badText);
   ok('备份失败有明确日志', logs.some((line) => line.includes('[sidecar]') && line.includes('拒绝覆盖原文件')));
+}
 }
 
 console.log(`\n${pass} 通过 / ${fail} 失败`);

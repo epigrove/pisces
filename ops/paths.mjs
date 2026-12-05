@@ -13,7 +13,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /** 参考实现 agent（koi）的数据根 */
-export const KOI_HOME = process.env.KOI_HOME ?? join(homedir(), 'koi');
+// 2026-12-03 二轮评审 P1：数据根默认 homedir()，与插件 resolveKoiDataDir 一致（原 $HOME/koi 会分叉）。
+export const KOI_HOME = process.env.KOI_HOME ?? homedir();
 
 /** 参考实现 agent 的 DSH_HOME（插件、profile、会话都在它下面） */
 export const KOI_DSH_HOME = process.env.KOI_DSH_HOME ?? join(KOI_HOME, '.dsh-home');

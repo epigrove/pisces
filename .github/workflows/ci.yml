@@ -1,8 +1,14 @@
 name: CI
 on: [push, pull_request]
+defaults:
+  run:
+    shell: bash
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -28,6 +34,12 @@ jobs:
       - name: no undefined references
         run: node ops/check-undefined-refs.mjs
 
+      - name: relative imports resolve
+        run: node tools/check-imports.mjs
+
+      - name: no empty catch (baseline-gated)
+        run: node tools/no-empty-catch.mjs
+
       - name: markdown docs style
         run: node tools/markdown-style.mjs --root .
 
@@ -36,7 +48,7 @@ jobs:
       - name: all package tests
         run: |
           fail=0
-          for t in plugins/*/test-*.mjs ops/test-*.mjs; do
+          for t in plugins/*/test-*.mjs ops/test-*.mjs tools/test-*.mjs; do
             [ -f "$t" ] || continue
             echo "=== $t"
             node "$t" || fail=1
@@ -63,6 +75,9 @@ jobs:
             fi
           done
           exit $fail
+
+      - name: end-to-end integration check
+        run: node tools/e2e-check.mjs
 
       - name: privacy scan
         env:

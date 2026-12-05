@@ -30,7 +30,7 @@ The cost is base64 overhead and a fixed 20 MiB ceiling. Downloads are served as 
 
 | Key | Default | Purpose |
 |---|---|---|
-| `koiHome` | `$KOI_HOME`, then `$HOME/koi` | Root containing `.koi/chat.jsonl`, `.koi/chat.key`, and `.koi/workspace`. |
+| `koiHome` | `$KOI_HOME`, then `$HOME` | Root containing `.koi/chat.jsonl`, `.koi/chat.key`, and `.koi/workspace`. |
 
 ## Interface
 
@@ -42,7 +42,7 @@ The cost is base64 overhead and a fixed 20 MiB ceiling. Downloads are served as 
 |---|---|---|
 | `GET` | `/pisces-chat/state` | Return recent messages, chat-file path, malformed-line count, and read status. |
 | `POST` | `/pisces-chat/upload` | Accept `{ name, data, text? }`, save a file, and append a message. |
-| `GET` | `/pisces-chat/file?rel=...` | Download a file under `.koi/workspace`. |
+| `GET` | `/pisces-chat/file?rel=...` | Download a file under `.koi/workspace/uploads` (download root narrowed to uploads). |
 | `POST` | `/pisces-chat/send` | Append `{ text, kind? }` as a signed `master` to `koi` message. |
 
 - Registers no tools or host events.
@@ -62,5 +62,5 @@ Expected: exit code 0 with all six checks passing.
 - The display window is the latest 80 messages; older valid messages remain in the JSONL file.
 - The browser polls `/pisces-chat/state` every five seconds because this channel has no push transport.
 - The panel performs no session creation, deletion, or attachment cleanup.
-- The file route confines paths to the workspace subtree by path prefix; it does not content-scan uploaded files.
+- The file route is confined to `.koi/workspace/uploads` via realpath + relative (guards symlink escape, including the uploads root itself); it does not content-scan uploaded files.
 - A missing key or signing error degrades to an unsigned message and is logged; it does not block delivery.

@@ -34,7 +34,7 @@ import {
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 // 2026-11-12：会话/模型选择统一走 dsh-pisces-session
@@ -742,7 +742,7 @@ export function apply(ctx, config = {}) {
   };
   // 仓库根：本文件在 <root>/plugins/dsh-koi-heartbeat/lib/index.js
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-  const absOf = (p) => (p.startsWith('/') ? p : join(repoRoot, p));
+  const absOf = (p) => (isAbsolute(p) ? p : join(repoRoot, p)); // 2026-12-03 Windows：盘符绝对路径也认
 
   if (leakCfg.enabled) {
     const scriptPath = absOf(leakCfg.script);

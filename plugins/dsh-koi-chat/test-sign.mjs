@@ -11,7 +11,8 @@ const kf = join(D, 'chat.key');
 
 const k1 = loadKey(kf);
 ok('生成 64 位 hex 密钥', /^[0-9a-f]{64}$/.test(k1), k1.length);
-ok('密钥文件 0600', (statSync(kf).mode & 0o777) === 0o600, (statSync(kf).mode & 0o777).toString(8));
+if (process.platform === 'win32') console.log('⏭️ 密钥文件 0600 跳过（Windows 无 POSIX mode）');
+else ok('密钥文件 0600', (statSync(kf).mode & 0o777) === 0o600, (statSync(kf).mode & 0o777).toString(8));
 ok('再读是同一把', loadKey(kf) === k1);
 
 const m = { from: 'ashu', at: 1794200000000, kind: 'chat', text: '在吗' };

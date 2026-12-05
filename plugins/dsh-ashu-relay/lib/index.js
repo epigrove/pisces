@@ -47,6 +47,7 @@ import {
  * 副作用是个好处：`KOI_HOME` 现在真正统一了——不再「chatFile 跟着 KOI_HOME、import 不跟」。
  */
 import { readAllSafe as storeReadAllSafe } from 'dsh-koi-chat/lib/chat-store.js';
+import { readKoiConfig } from 'dsh-pisces-config/ai-config';
 
 /**
  * 挑一个活着的会话（2026-11-16 改为自包含）。
@@ -109,7 +110,10 @@ export const name = 'ashu-relay';
 /** 要 agents 才能往会话里塞消息 */
 export const inject = ['agents'];
 
-const KOI_HOME = process.env.KOI_HOME ?? join(homedir(), 'koi');
+// 2026-12-03 review F1：兜底改为 homedir()，与共享 resolveKoiDataDir 及其余插件一致。
+// 原来落 $HOME/koi，未设 KOI_HOME 时与 chat 写入的 $HOME/.koi 对不上 → 投递静默断线。
+// 兼容提示：依赖旧 $HOME/koi 兜底的部署请显式设 KOI_HOME="$HOME/koi"。
+const KOI_HOME = process.env.KOI_HOME ?? homedir();
 /** 对面那个 agent 的名字：部署方配，没配就用包名里的中性词 */
 function peerName() {
   return String(process.env.KOI_PEER_NAME ?? '') || 'koi';
@@ -158,7 +162,7 @@ export function apply(ctx, config = {}) {
   // review P1：pin 必须**每次投递时**重读，不能在加载时读一次——否则面板保存后不生效。
   function readOvPin() {
     try {
-      return String(JSON.parse(readFileSync(join(KOI_HOME, '.koi', 'ashu-config.json'), 'utf8'))?.proposal?.sessionId ?? '').trim();
+      return String(readKoiConfig()?.proposal?.sessionId ?? '').trim();
     } catch { return ''; }
   }
   const currentPin = () => pinnedSessionId || readOvPin();

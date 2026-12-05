@@ -29,7 +29,7 @@ Credentials are scoped to the peer. The panel prefers the host credentials servi
 
 | Key | Default | Purpose |
 |---|---|---|
-| `koiHome` | `$KOI_HOME`, then `$HOME/koi` | Peer root containing `.koi`, `.dsh-home`, and `plugins`. |
+| `koiHome` | `$KOI_HOME`, then `$HOME` | Peer root containing `.koi`, `.dsh-home`, and `plugins`. |
 | `sharedModelEnv` | `$PISCES_SHARED_MODEL_ENV`, then empty | Optional shared model environment file used as the live-model fallback. |
 
 The panel also uses `DSH_HOME` when deciding whether the credentials service can write the peer's credentials. Naming fallbacks read `KOI_AGENT_NAME`, `KOI_SELF_TITLE`, `QQBOT_ALIASES`, `KOI_MASTER_NAME`, `KOI_OWNER_OID8`, and `KOI_OWNER_QQ`; persisted naming values in the override take precedence.

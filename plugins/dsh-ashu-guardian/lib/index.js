@@ -17,8 +17,12 @@
  *   `killOnDispose` 是旧开关，只杀直接子进程（daemon 已 setsid，实际杀不到她）
  */
 import { spawn, execFile, spawnSync } from 'node:child_process';
+
+// 2026-12-03 Windows 支持：Windows 无 /bin/bash，用 PATH 里的 bash（Git Bash）。
+const BASH = process.platform === 'win32' ? 'bash' : '/bin/bash';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 
 export const name = 'ashu-guardian';
@@ -29,8 +33,13 @@ export const inject = [];
  * 2026-11-12：路径不再写死绝对位置，跟着 KOI_HOME 走
  * （和 dsh-ashu-relay 用同一个约定）。换机器/换用户只改环境变量。
  */
-const KOI_HOME = process.env.KOI_HOME ?? join(homedir(), 'koi');
-const DEFAULT_SCRIPT = `${KOI_HOME}/ops/start.sh`;
+// 2026-12-03 review F1：兜底改为 homedir()，与共享 resolveKoiDataDir 及其余插件一致。
+// 原来落 $HOME/koi，未设 KOI_HOME 时与 chat 写入的 $HOME/.koi 对不上 → 投递静默断线。
+// 兼容提示：依赖旧 $HOME/koi 兜底的部署请显式设 KOI_HOME="$HOME/koi"。
+const KOI_HOME = process.env.KOI_HOME ?? homedir();
+// 2026-12-04 三轮复审 P3：启动脚本在**代码根**，不由数据根拼（数据根改 $HOME 后 ${KOI_HOME}/ops 会失效）。
+const CODE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const DEFAULT_SCRIPT = process.env.KOI_START_SCRIPT || join(CODE_ROOT, 'ops', 'start.sh');
 const DEFAULT_CWD = process.env.KOI_WORKDIR ?? join(homedir(), 'workspace');
 const PATTERN = 'dsh --profile koi';
 
@@ -52,6 +61,18 @@ const PATTERN = 'dsh --profile koi';
 let log = (msg) => console.log(`[ashu-guardian] ${msg}`);
 
 function koiPids() {
+  // 2026-12-03 Windows 支持：Windows 无 pgrep，读启动器（ops/start.mjs）写的 PID 文件，
+  // 用 process.kill(pid, 0) 跨平台探活。POSIX 仍走下面的 pgrep，行为不变。
+  if (process.platform === 'win32') {
+    try {
+      const pid = Number(readFileSync(process.env.KOI_PIDFILE || join(KOI_HOME, 'koi.pid'), 'utf8').trim());
+      if (Number.isFinite(pid) && pid > 0) {
+        try { process.kill(pid, 0); return Promise.resolve([pid]); }
+        catch (e) { return Promise.resolve(e?.code === 'EPERM' ? [pid] : []); }
+      }
+    } catch { /* 无 PID 文件 = 没在跑 */ }
+    return Promise.resolve([]);
+  }
   return new Promise((resolve) => {
     execFile('pgrep', ['-af', PATTERN], { timeout: 5000 }, (err, stdout) => {
       // 2026-11-08 **修危险 bug**（codex 审计）：
@@ -105,7 +126,8 @@ export function apply(ctx, config = {}) {
     adopt: config.adopt !== false,
     // API 同步脚本（provider 定义 + 模型选择 + 凭据，全同步）
     syncScript: String(config.syncScript ?? ''),
-    script: config.script ?? DEFAULT_SCRIPT,
+    // 2026-12-04 五轮复审 P2：KOI_START_SCRIPT 优先级最高（bundle 的 script:'' 不再屏蔽它）；空串保留「关闭接管」语义。
+    script: process.env.KOI_START_SCRIPT ?? (config.script === '' ? '' : (config.script ?? DEFAULT_SCRIPT)),
     cwd: config.cwd || DEFAULT_CWD,
     // 2026-11-08：校验过的间隔。NaN/Infinity 会让 setInterval 按 1ms 跑，
     // 疯狂 pgrep 烧 CPU（codex 审计抓到）。
@@ -125,6 +147,14 @@ export function apply(ctx, config = {}) {
     // 默认不允许用旧 API 配置拉起；部署方明确接受陈旧配置时才设 true。
     allowStale: config.allowStale === true,
   };
+
+  // 2026-12-03 Windows 支持：win32 用跨平台 Node 启动器 ops/start.mjs（detached spawn + PID 文件），
+  // POSIX 仍用 bash + start.sh，行为不变。启动器路径取 cfg.script 的 .sh→.mjs 同名文件。
+  const IS_WIN = process.platform === 'win32';
+  const scriptMjs = String(cfg.script ?? '').replace(/\.sh$/, '.mjs');
+  const launcherPath = IS_WIN ? scriptMjs : cfg.script;
+  const launcherCmd = IS_WIN ? process.execPath : BASH;
+  const launcherArgs = (mode) => (IS_WIN ? [scriptMjs, mode] : [cfg.script, mode]);
 
   if (!cfg.enabled) {
     log('已禁用（config.enabled=false）');
@@ -159,8 +189,15 @@ export function apply(ctx, config = {}) {
   function start(apiSynced) {
     if (!cfg.adopt) return false;
     if (Date.now() - lastStart < START_COOLDOWN_MS) return;
-    if (!existsSync(cfg.script)) {
-      log(`启动脚本不存在：${cfg.script}`);
+    if (!existsSync(launcherPath)) {
+      log(`启动脚本不存在：${launcherPath}（复制/pnpm 部署请显式设 KOI_START_SCRIPT 指向有效启动器）`);
+      return false;
+    }
+    // 2026-12-04 七轮复审 P2：撤掉 X_OK（POSIX 经 /bin/bash 启动只需可读，Windows X_OK≈F_OK，负收益）。
+    // 改为「确认启动器来源」：复制/pnpm 部署（非源码仓库布局）又没显式配置 → 报错拒绝，不跑旧副本。
+    const explicitScript = !!process.env.KOI_START_SCRIPT || (config.script != null && String(config.script).trim() !== '');
+    if (!explicitScript && !existsSync(join(CODE_ROOT, 'pnpm-workspace.yaml'))) {
+      log(`启动器来源无法确认（${CODE_ROOT} 非源码仓库布局），拒绝使用默认旧副本；请显式设 KOI_START_SCRIPT 指向有效启动器。`);
       return false;
     }
     // 拉起之前先把 API 配置同步过去，保证她起来用的就是ashu的
@@ -176,12 +213,12 @@ export function apply(ctx, config = {}) {
     }
     lastStart = Date.now();
     // 启动器自己会 nohup/setsid 起后台进程；这里只需要等它把命令发出去
-    child = spawn('/bin/bash', [cfg.script, '--daemon'], {
+    child = spawn(launcherCmd, launcherArgs('--daemon'), {
       cwd: cfg.cwd,
       detached: false,
       instrument: false,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: envForKoi(),
+      env: { ...envForKoi(), KOI_HOME },
     });
     let out = '';
     child.stdout?.on('data', (b) => { out += b.toString(); });
@@ -288,11 +325,12 @@ export function apply(ctx, config = {}) {
      */
     if (cfg.stopOnDispose && String(cfg.script ?? '').trim() !== '') {
       try {
-        const r = spawnSync('/bin/bash', [cfg.script, '--stop'], {
+        const r = spawnSync(launcherCmd, launcherArgs('--stop'), {
           encoding: 'utf8',
-          timeout: 20000,
+          // 2026-12-05 十轮复审 P2：start.mjs 的停止预算是 30s，这里必须更长，否则会先杀掉启动器。
+          timeout: 45000,
           cwd: cfg.cwd || undefined,
-          env: envForKoi(),
+          env: { ...envForKoi(), KOI_HOME },
         });
         // spawnSync 超时/起不来不会抛，只把原因放在 error/signal 里；只看 status 会把 null 当正常
         const fail = r.error?.message ?? (r.signal ? `被信号 ${r.signal} 终止` : '');

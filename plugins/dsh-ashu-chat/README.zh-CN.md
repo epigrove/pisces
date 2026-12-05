@@ -30,7 +30,7 @@
 
 | 键 | 默认值 | 作用 |
 |---|---|---|
-| `koiHome` | `$KOI_HOME`，否则 `$HOME/koi` | 存放 `.koi/chat.jsonl`、`.koi/chat.key` 与 `.koi/workspace` 的根目录。 |
+| `koiHome` | `$KOI_HOME`，否则 `$HOME` | 存放 `.koi/chat.jsonl`、`.koi/chat.key` 与 `.koi/workspace` 的根目录。 |
 
 ## 接口
 
@@ -42,7 +42,7 @@
 |---|---|---|
 | `GET` | `/pisces-chat/state` | 返回最近消息、聊天文件路径、坏行数和读取状态。 |
 | `POST` | `/pisces-chat/upload` | 接收 `{ name, data, text? }`，保存文件并追加一条消息。 |
-| `GET` | `/pisces-chat/file?rel=...` | 下载 `.koi/workspace` 下的文件。 |
+| `GET` | `/pisces-chat/file?rel=...` | 下载 `.koi/workspace/uploads` 下的文件（2026-12-03 二轮复审 P3：下载根收窄到 uploads）。 |
 | `POST` | `/pisces-chat/send` | 把 `{ text, kind? }` 作为签名的 `master` → `koi` 消息追加到通道。 |
 
 - 不注册工具或宿主事件。
@@ -62,5 +62,5 @@ node plugins/dsh-ashu-chat/test-append.mjs
 - 面板只展示最近 80 条消息，更早的合法消息仍保留在 JSONL 文件中。
 - 该通道没有推送传输，浏览器每五秒轮询 `/pisces-chat/state`。
 - 面板不创建、删除会话，也不清理附件。
-- 文件路由按路径前缀限制在 workspace 子树内，但不扫描上传内容。
+- 文件路由仅限 `.koi/workspace/uploads`，用 realpath + relative 防软链逃逸（含 uploads 根自身）；不扫描上传内容。
 - key 缺失或签名失败时会记录日志并退化为未签名消息，不会阻断发送。

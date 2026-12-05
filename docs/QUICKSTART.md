@@ -18,6 +18,8 @@ and connect a channel plugin.
 | pnpm | Handles workspace linking; do not edit `node_modules` by hand |
 | DSH | Plugin host; optional, but required to actually run an agent |
 
+**Windows**: plugin code and tests are verified on windows-latest CI. The ops layer ships a cross-platform Node launcher `ops/start.mjs` (detached spawn + PID file + `process.kill(pid,0)` liveness); guardian uses it on Windows, while POSIX keeps `ops/start.sh` (bash). `install.sh` is a bash script; run it under Git Bash or WSL on Windows (CI uses Git Bash). The repo ships `.gitattributes` forcing LF checkout so `core.autocrlf` does not turn scripts/docs into CRLF. Write-failure tests now use cross-platform triggers (dir/file swap); only the sidecar-backup case is still skipped on Windows (its backup name carries a timestamp/random suffix that cannot be predicted cross-platform). A real-machine smoke test is recommended for native Windows deployment (CI verifies the mechanism).
+
 ## 1. Check before installation
 
 ```bash

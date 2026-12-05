@@ -1,5 +1,5 @@
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { StickerStore } from './lib/stickers.js';
 import { apply, koiDataDir } from './lib/index.js';
 import { isInsideMediaRoot } from './lib/media-root.js';
@@ -17,7 +17,7 @@ import {
 // 2026-11-13 review：原来写死 /tmp/stickertest，并发跑会互删。
 const D = mkdtempSync(join(tmpdir(), 'koi-test-sticker-'));
 mkdirSync(D + '/src', { recursive: true });
-process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch {} });
+process.on('exit', () => { try { rmSync(D, { recursive: true, force: true }); } catch { /* 兜底忽略：清理/读取失败不影响主流程 */ } });
 
 // 造假图
 writeFileSync(D+'/src/a.jpg', Buffer.from([0xff,0xd8,0xff,0xe0,1,2,3]));
@@ -32,7 +32,7 @@ console.log('=== 收图 ===');
 const r1 = S.keep({image: D+'/src/a.jpg', desc:'白猫竖中指', from:'人物甲'});
 eq('收成功', r1.ok, true);
 console.log('   ', r1.message);
-eq('图复制到持久目录', r1.item?.path?.includes('/media/'), true);
+eq('图复制到持久目录', r1.item?.path?.includes(`${sep}media${sep}`), true);
 eq('文件真的存在', readFileSync(r1.item.path).length, 7);
 
 console.log('=== 重复收 ===');
@@ -59,7 +59,7 @@ eq('捞不到返回 0', S.recall('不存在的东西').total, 0);
   eq('多词乱序也能匹配', S.recall('哭泣 女仆').total, 1);
   eq('全角顿号也能拆', S.recall('女仆、哭泣').total, 1);
   eq('缺一个词就不算命中', S.recall('女仆 不存在的词').total, 0);
-  eq('重复收时把路径带出来', r.ok && S.keep({ image: D+'/src/c.jpg', desc: '再收一次' }).message.includes('/media/'), true);
+  eq('重复收时把路径带出来', r.ok && S.keep({ image: D+'/src/c.jpg', desc: '再收一次' }).message.includes(`${sep}media${sep}`), true);
 }
 
 console.log('=== 未登记的老图（2026-11-27 修「库存里一张也找不着」）===');
@@ -95,7 +95,7 @@ writeFileSync(D+'/outside.jpg', Buffer.from([0xff,0xd8,0xff,0xe0,4,5,6]));
 eq('mediaRoot 外图片被拒', S.keep({image:D+'/outside.jpg', desc:'越界'}).ok, false);
 symlinkSync(D+'/outside.jpg', D+'/src/link.jpg');
 eq('经符号链接逃出 mediaRoot 也被拒', S.keep({image:D+'/src/link.jpg', desc:'链接越界'}).ok, false);
-symlinkSync('/etc/passwd', D+'/src/escape.jpg');
+symlinkSync(join(D, 'outside.jpg'), D+'/src/escape.jpg'); // Windows 支持：用跨平台的越界目标替代 /etc/passwd
 eq('统一边界函数拒绝软链逃逸', isInsideMediaRoot(D+'/src/escape.jpg', join(D, 'src')), false);
 mkdirSync(D+'/outside-dir');
 symlinkSync(D+'/outside-dir', D+'/src/outside-dir-link');
@@ -115,12 +115,17 @@ console.log('   stats:', JSON.stringify(S2.stats()));
   eq('索引没有固定 .tmp 残留', readdirSync(D).every((f) => !f.endsWith('.tmp')), true);
 }
 {
-  chmodSync(D, 0o500);
+  // 2026-12-03 跨平台制造索引写失败：把 stickers.json 换成同名目录（rename 覆盖目录必失败）。
+  const idx = join(D, 'stickers.json');
+  const idxBackup = readFileSync(idx, 'utf8');
+  rmSync(idx, { force: true });
+  mkdirSync(idx);
   let failed;
   try {
     failed = S2.keep({ image: D+'/src/a.jpg', desc:'白猫竖中指' });
   } finally {
-    chmodSync(D, 0o700);
+    rmSync(idx, { recursive: true, force: true });
+    writeFileSync(idx, idxBackup, 'utf8');
   }
   eq('索引写失败时重复收图返回失败', failed.ok, false);
   eq('索引写失败时不冒充“收好了”', failed.message.includes('收好了'), false);
@@ -129,12 +134,15 @@ console.log('   stats:', JSON.stringify(S2.stats()));
   const F = mkdtempSync(join(tmpdir(), 'koi-sticker-index-fail-'));
   mkdirSync(join(F, 'media'), { recursive: true });
   const failStore = new StickerStore({ dir: F, mediaRoot: join(D, 'src') });
-  chmodSync(F, 0o500);
+  // 2026-12-03 跨平台制造写失败：目录换成同名文件（Windows 不认 POSIX 写位）。
+  rmSync(F, { recursive: true, force: true });
+  writeFileSync(F, 'not-a-dir');
   let failed;
   try {
     failed = failStore.keep({ image: D+'/src/b.jpg', desc:'新图但索引写失败' });
   } finally {
-    chmodSync(F, 0o700);
+    rmSync(F, { force: true });
+    mkdirSync(F, { recursive: true });
   }
   eq('索引写失败时新收图返回失败', failed.ok, false);
   eq('索引写失败时新收图不冒充“收好了”', failed.message.includes('收好了'), false);
@@ -238,7 +246,7 @@ console.log('=== 识图大小上限 ===');
     async () => ({ sections: [] }),
   );
   const escapedText = [...(escaped.sections ?? []), ...(escaped.contexts ?? [])].map((s) => s.text).join('\n');
-  eq('自动识图拒绝 mediaRoot 内指向 /etc/passwd 的软链', escapedText.includes('不在允许的目录里'), true);
+  eq('自动识图拒绝 mediaRoot 内指向越界文件的软链', escapedText.includes('不在允许的目录里'), true);
   eq('软链逃逸文件没有被送进 attachments', saveCalls, 0);
 }
 

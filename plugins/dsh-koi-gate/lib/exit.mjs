@@ -19,7 +19,16 @@ function isExitPhrase(text) {
   if (t === SILENCE_TOKEN) return true;
   // 2026-11-15 codex P1：必须锚定「收尾」意图，不能见"睡"就吞
   // （"没睡，在呢"/"睡不着" 是正常回复，不是退场）。
-  return t.length <= 20 && (EXIT_RE.test(t) || /(^睡了|^去睡|^睡去|^灯关|睡到天亮)/.test(t));
+  // 2026-12-03 review F3：「睡到天亮」原来未锚定，「昨晚睡到天亮才醒」这类正常描述句
+  // 会被判成退场语，再被同日同类去重吞掉。改为整句锚定（可带「了」与收尾标点），
+  // 只认它本身是退场语的情形，不再见「睡到天亮」就吞。
+  // 2026-12-03 二轮评审 P2：所有退场分支整句锚定，避免「睡了八小时才醒」这类正常句被吞。
+  if (t.length > 20) return false;
+  const single = (x) => EXIT_RE.test(x) || /^(睡了|去睡|睡去|灯关|睡到天亮|晚安)(了)?[。~！!.…]*$/.test(x);
+  if (single(t)) return true;
+  // 复合退场语：已知退场子句用逗号/顿号/分号连接，每段都必须是退场语（仍拒绝任意尾随内容）。
+  const parts = t.split(/[，,、；;]/).map((x) => x.trim()).filter((x) => x !== '');
+  return parts.length >= 2 && parts.every(single);
 }
 
 /**

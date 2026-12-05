@@ -37,7 +37,7 @@ const tempDir = (prefix) => {
 };
 process.on('exit', () => {
   for (const d of dirs) {
-    try { rmSync(d, { recursive: true, force: true }); } catch {}
+    try { rmSync(d, { recursive: true, force: true }); } catch { /* 兜底忽略：清理/读取失败不影响主流程 */ }
   }
 });
 

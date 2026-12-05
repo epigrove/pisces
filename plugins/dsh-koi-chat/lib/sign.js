@@ -100,7 +100,7 @@ export function procHint() {
     try {
       cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim();
     } catch {
-      continue;
+      continue; /* 坏行/单条读不到就跳过 */
     }
     if (!/dsh\b.*--profile/.test(cmd)) continue;
     let uptime = '?';
