@@ -253,5 +253,26 @@ if (process.platform !== 'win32') {
   }
 }
 
+// 2026-12-05 十一轮复审 P1-2：SIGTERM 被忽略时，--stop 必须走到阶段 2 的强制停止（不能被预算跳过）。
+if (process.platform !== 'win32') {
+  const T = mkdtempSync(join(tmpdir(), 'koi-ignore-term-'));
+  try {
+    mkdirSync(join(T, '.dsh-home'), { recursive: true });
+    const fake = join(T, 'fake-dsh');
+    writeFileSync(fake, '#!/usr/bin/env node\nprocess.on("SIGTERM", () => {});\nsetTimeout(()=>{},30000)\n');
+    chmodSync(fake, 0o755);
+    const env = { ...process.env, KOI_HOME: T, KOI_DSH_HOME: join(T, '.dsh-home'), KOI_WORKDIR: T, DSH_BIN: fake, KOI_START_TIMEOUT_SECS: '8' };
+    const up = spawnSync(process.execPath, [join(here, 'start.mjs'), '--daemon'], { env, encoding: 'utf8', timeout: 20000 });
+    ok('忽略SIGTERM用例：实例启动', up.status === 0);
+    const pid = Number(readFileSync(join(T, 'koi.pid'), 'utf8').trim());
+    const down = spawnSync(process.execPath, [join(here, 'start.mjs'), '--stop'], { env, encoding: 'utf8', timeout: 35000 });
+    ok('忽略SIGTERM：--stop 仍成功（升级到 SIGKILL）', down.status === 0);
+    await new Promise((r) => setTimeout(r, 300));
+    ok('忽略SIGTERM：进程最终退出', !isAlive(pid));
+  } finally {
+    try { rmSync(T, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

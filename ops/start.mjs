@@ -109,12 +109,21 @@ function readPid() {
   catch { return null; }
 }
 
+/** 把子进程超时钳制在 deadline 内；预算耗尽返回 0（调用方应跳过子进程）。 */
+function budgetTimeout(ms, deadline) {
+  const remain = deadline - Date.now();
+  if (remain <= 0) return 0;
+  return Math.max(200, Math.min(ms, remain));
+}
+
 /** 僵尸进程视为已死（kill(0) 对僵尸仍真，但命令行已空，不能当 uncertain）。 */
-function isZombie(pid) {
+function isZombie(pid, deadline = Infinity) {
   if (process.platform === 'linux') {
     try { return readFileSync(`/proc/${pid}/stat`, 'utf8').split(' ')[2] === 'Z'; } catch { return false; }
   }
-  const r = spawnSync('ps', ['-p', String(pid), '-o', 'state='], { encoding: 'utf8', timeout: 5000 });
+  const timeout = budgetTimeout(5000, deadline);
+  if (timeout === 0) return false; // 无预算：不当僵尸，交给 pidStatus 落 uncertain
+  const r = spawnSync('ps', ['-p', String(pid), '-o', 'state='], { encoding: 'utf8', timeout });
   return String(r.stdout ?? '').trim().startsWith('Z');
 }
 
@@ -122,35 +131,36 @@ function isZombie(pid) {
  * 三态判定：区分「确认无实例」与「PID 在但身份无法确认」。
  * 后者绝不能当成「没有实例」（否则会起第二个实例）。
  */
-function inspectInstance() {
+function inspectInstance(deadline = Infinity) {
   const meta = readMeta();
   const filePid = readPid();
   const metaPid = (meta && Number.isFinite(Number(meta.pid)) && Number(meta.pid) > 0) ? Number(meta.pid) : null;
-  const fileAlive = !!filePid && isAlive(filePid) && !isZombie(filePid);
-  const metaAlive = !!metaPid && isAlive(metaPid) && !isZombie(metaPid);
+  const fileAlive = !!filePid && isAlive(filePid) && !isZombie(filePid, deadline);
+  const metaAlive = !!metaPid && isAlive(metaPid) && !isZombie(metaPid, deadline);
   // 2026-12-04 六轮复审 P1：两来源都活着却指向不同 PID → 冲突，无法可靠判定 → uncertain。
   if (fileAlive && metaAlive && filePid !== metaPid) return { state: 'uncertain', pids: [] };
   // 文件 PID 缺失/无效/**不存活**时回看 meta（数值型陈旧 PID 不再绕过）。
   const pid = fileAlive ? filePid : (metaAlive ? metaPid : null);
   if (!pid) return { state: 'none', pids: [] };
-  const st = pidStatus(pid);
+  const st = pidStatus(pid, deadline);
   if (st === 'uncertain') return { state: 'uncertain', pids: [] };
   if (st === 'not-ours') return { state: 'none', pids: [] }; // PID 被无关进程复用，本实例不在
   return { state: 'running', pids: [pid] };
 }
 
 /** 收集运行实例：PID 文件三态 + POSIX pgrep 兜底（按 cmdline 指纹筛）。 */
-function collectInstance() {
-  const ins = inspectInstance();
+function collectInstance(deadline = Infinity) {
+  const ins = inspectInstance(deadline);
   if (ins.state === 'uncertain') return { pids: [], uncertain: true };
   const set = new Set(ins.pids);
   if (process.platform !== 'win32') {
-    const r = spawnSync('pgrep', ['-f', `dsh --profile ${PROFILE}`], { encoding: 'utf8', timeout: 5000 });
+    const timeout = budgetTimeout(5000, deadline);
+    const r = timeout === 0 ? { error: new Error('no budget') } : spawnSync('pgrep', ['-f', `dsh --profile ${PROFILE}`], { encoding: 'utf8', timeout });
     if (!r.error && r.status !== null) {
       for (const line of String(r.stdout ?? '').split('\n')) {
         const n = Number(line.trim());
         if (!Number.isFinite(n) || n <= 0 || !isAlive(n)) continue;
-        const cmd = cmdlineOf(n);
+        const cmd = cmdlineOf(n, deadline);
         // 九轮复审 P1：与 decideIdentity 共用 token 边界判据——`--profile koi` 不得命中 `koi2`。
         if (isProfileInCmdline(cmd, PROFILE) && /\b(node|dsh)\b/.test(cmd)) set.add(n);
       }
@@ -165,9 +175,11 @@ function collectInstance() {
  * taskkill /F /T 杀整棵树（Windows 上 force 参数不区分两段式）。
  * POSIX 两段式：先 SIGTERM 留出清理钩子，超时再 SIGKILL。
  */
-function killPid(p, force) {
+function killPid(p, force, deadline = Infinity) {
+  const remain = deadline - Date.now();
+  if (remain <= 0) return false; // 预算耗尽：不再发新的杀进程请求
   if (process.platform === 'win32') {
-    const r = spawnSync('taskkill', ['/F', '/T', '/PID', String(p)], { timeout: 8000 });
+    const r = spawnSync('taskkill', ['/F', '/T', '/PID', String(p)], { timeout: Math.max(500, Math.min(8000, remain)) });
     return r.status === 0; // 2026-12-03 二轮复审 P2：传播 taskkill 失败
   }
   // POSIX 两段式：先 SIGTERM（优雅退出/清理钩子），超时再 SIGKILL。
@@ -176,8 +188,6 @@ function killPid(p, force) {
 }
 
 const PIDMETA = `${PIDFILE}.meta`;
-/** Windows 进程信号缓存：stop 轮询同一 PID 时避免反复启动 PowerShell（CI 上单次可达数秒）。 */
-const winProcCache = new Map();
 function writePid(pid, bin) {
   writeFileSync(PIDFILE, String(pid)); // 纯 PID，guardian 兼容
   try { writeFileSync(PIDMETA, JSON.stringify({ pid, startedAt: Date.now(), bin, profile: PROFILE })); }
@@ -186,11 +196,13 @@ function writePid(pid, bin) {
 function readMeta() { try { return JSON.parse(readFileSync(PIDMETA, 'utf8')); } catch { return null; } }
 function removePidFiles() { try { rmSync(PIDFILE, { force: true }); } catch { /* 忽略 */ } try { rmSync(PIDMETA, { force: true }); } catch { /* 忽略 */ } }
 /** 跨平台取进程命令行：Linux /proc，macOS ps（无 /proc）。 */
-function cmdlineOf(pid) {
+function cmdlineOf(pid, deadline = Infinity) {
   if (process.platform === 'linux') {
     try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' '); } catch { return ''; }
   }
-  const r = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 5000 });
+  const timeout = budgetTimeout(5000, deadline);
+  if (timeout === 0) return '';
+  const r = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout });
   return String(r.stdout ?? '');
 }
 
@@ -267,81 +279,78 @@ export function decideIdentity({
 }
 
 /** 采集运行时信号并做身份判定。采集失败一律落入 uncertain，绝不猜测。 */
-function pidStatus(pid) {
+function pidStatus(pid, deadline = Infinity) {
+  if (deadline - Date.now() <= 0) return 'uncertain'; // 预算耗尽：不再启动新的采集
   const meta = readMeta();
   const metaPid = meta ? Number(meta.pid) : NaN;
   // meta 指向另一个**仍活着**的 PID 才是真冲突；已死/类型不符交给 decideIdentity 用指纹兜底。
-  if (Number.isFinite(metaPid) && metaPid !== pid && isAlive(metaPid) && !isZombie(metaPid)) return 'uncertain';
+  if (Number.isFinite(metaPid) && metaPid !== pid && isAlive(metaPid) && !isZombie(metaPid, deadline)) return 'uncertain';
   let pidMtimeMs = NaN;
   try { pidMtimeMs = statSync(PIDFILE).mtimeMs; } catch { /* 无 PID 文件：mtime 缺失 */ }
   if (process.platform === 'win32') {
     let imageName = null;
     let creationMs = NaN;
-    const cached = winProcCache.get(pid);
-    if (cached) {
-      imageName = cached.imageName;
-      creationMs = cached.creationMs;
-    } else {
-      const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 3000 });
-      if (!r.error && r.status === 0) {
-        imageName = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim() || null;
+    // 十一轮复审 P1：不做按 PID 的缓存——每次采集都重新读映像名与创建时间，
+    // PID 在轮询间被复用时创建时间会立刻对不上，避免用陈旧身份授权 taskkill。
+    const tasklistTimeout = budgetTimeout(3000, deadline);
+    if (tasklistTimeout === 0) return 'uncertain';
+    const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: tasklistTimeout });
+    if (!r.error && r.status === 0) {
+      imageName = String(r.stdout ?? '').split(',')[0].replace(/"/g, '').trim() || null;
+    }
+    // 十轮复审 P1：meta 丢失时自定义映像名（runner.exe）也要有创建时间做 mtime 证据，
+    // 所以只要取到了映像名就查创建时间（stop 轮询的总时限兜底）。
+    if (imageName) {
+      // Get-Process 比 Get-CimInstance 轻得多；CI 上后者曾超过 6s 导致身份误判 uncertain。
+      const psTimeout = budgetTimeout(10000, deadline);
+      if (psTimeout === 0) return 'uncertain';
+      const ct = spawnSync('powershell', ['-NoProfile', '-Command', `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if($p){([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()}`], { encoding: 'utf8', timeout: psTimeout });
+      const out = String(ct.stdout ?? '').trim();
+      // 九轮复审 P2：空输出是采集失败，必须是 NaN——Number('') 会得到 0，反而走成 not-ours。
+      if (!ct.error && ct.status === 0 && out !== '') {
+        const n = Number(out);
+        if (Number.isFinite(n) && n > 0) creationMs = n;
       }
-      // 十轮复审 P1：meta 丢失时自定义映像名（runner.exe）也要有创建时间做 mtime 证据，
-      // 所以只要取到了映像名就查创建时间（stop 轮询的总时限兜底）。
-      if (imageName) {
-        // Get-Process 比 Get-CimInstance 轻得多；CI 上后者曾超过 6s 导致身份误判 uncertain。
-        const ct = spawnSync('powershell', ['-NoProfile', '-Command', `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if($p){([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()}`], { encoding: 'utf8', timeout: 10000 });
-        const out = String(ct.stdout ?? '').trim();
-        // 九轮复审 P2：空输出是采集失败，必须是 NaN——Number('') 会得到 0，反而走成 not-ours。
-        if (!ct.error && ct.status === 0 && out !== '') {
-          const n = Number(out);
-          if (Number.isFinite(n) && n > 0) creationMs = n;
-        }
-      }
-      // 成功采集到映像名就缓存：stop 轮询同一个 PID 时不再反复启动 PowerShell。
-      if (imageName) winProcCache.set(pid, { imageName, creationMs });
     }
     return decideIdentity({ platform: 'win32', pid, meta, pidMtimeMs, imageName, creationMs });
   }
-  return decideIdentity({ platform: 'posix', pid, meta, cmdline: cmdlineOf(pid) });
+  return decideIdentity({ platform: 'posix', pid, meta, cmdline: cmdlineOf(pid, deadline) });
 }
 
 const STOP_BUDGET_MS = 30_000;
 const STOP_GRACE_MS = 5_000;   // SIGTERM 后留给清理钩子的时间
-const COLLECT_COST_MS = 14_000; // 单次 collect 最坏 ≈ tasklist 3s + PowerShell 10s + 余量
+const STOP_RESERVE_MS = 10_000; // 阶段 2「重新确认 + 强制停止」的不可挪用预算
 
 function stopAll() {
-  // 十轮复审 P2：预算贯穿所有收集点。每次 collect 前都要求「剩余预算 ≥ 单次最坏耗时」，
-  // 避免最后几轮把 30s 拖成 40s+；SIGKILL 前的确认收集单独留在阶段 2。
-  const stopDeadline = Date.now() + STOP_BUDGET_MS;
-  const graceDeadline = Date.now() + STOP_GRACE_MS;
-  const canCollect = () => Date.now() + COLLECT_COST_MS <= stopDeadline;
-  const first = collectInstance();
+  // 十一轮复审 P1-2：同一绝对 deadline 贯穿首次采集、每轮采集与每次 kill（子进程 timeout 逐次钳制）。
+  // 阶段 2 的确认 + 强制停止有独立保留预算，不会因阶段 1 的耗时被整段跳过。
+  const start = Date.now();
+  const stopDeadline = start + STOP_BUDGET_MS;
+  const graceDeadline = Math.min(start + STOP_GRACE_MS, stopDeadline - STOP_RESERVE_MS);
+  const first = collectInstance(stopDeadline);
   if (first.uncertain) { say('⚠️ PID 文件存在但身份无法确认，请人工确认（拒绝盲目停止/启动，避免双实例）'); return false; }
   const pids = first.pids;
   if (pids.length === 0) { say('没有在运行的实例'); removePidFiles(); return true; }
   say(`停止旧实例: ${pids.join(' ')}`);
-  for (const p of pids) killPid(p, false); // POSIX SIGTERM；Windows taskkill /F /T
+  for (const p of pids) killPid(p, false, stopDeadline); // POSIX SIGTERM；Windows taskkill /F /T
 
-  // 阶段 1：优雅退出窗口。中间容忍瞬态 uncertain（进程正在退出），直到 grace 或预算不足。
-  while (Date.now() < graceDeadline && canCollect()) {
+  // 阶段 1：优雅退出窗口。中间容忍瞬态 uncertain（进程正在退出），采集钳制在 graceDeadline 内。
+  while (Date.now() < graceDeadline) {
     spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},300)'], { timeout: 1000 });
-    const c = collectInstance();
+    const c = collectInstance(graceDeadline);
     if (!c.uncertain && c.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
   }
 
-  // 阶段 2：确认后强制结束。只对仍确认为本实例的 PID 补 SIGKILL；身份无法确认就不杀。
-  if (canCollect()) {
-    const c2 = collectInstance();
-    if (c2.uncertain) { say('⚠️ 停止后身份无法确认，请人工检查'); return false; }
-    for (const p of c2.pids) killPid(p, true);
-    if (c2.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
-  }
+  // 阶段 2：保留预算内重新确认（不缓存，重新读创建时间），确认是本实例才强制结束。
+  const c2 = collectInstance(stopDeadline);
+  if (c2.uncertain) { say('⚠️ 停止后身份无法确认，请人工检查'); return false; }
+  for (const p of c2.pids) killPid(p, true, stopDeadline);
+  if (c2.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
 
-  // 阶段 3：等强制结束生效，仍在预算内逐轮确认。
-  while (canCollect()) {
+  // 阶段 3：等强制结束生效，仍在同一 deadline 内逐轮确认。
+  while (Date.now() < stopDeadline) {
     spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},300)'], { timeout: 1000 });
-    const c3 = collectInstance();
+    const c3 = collectInstance(stopDeadline);
     if (c3.uncertain) { say('⚠️ 停止后身份无法确认，请人工检查'); return false; }
     if (c3.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
   }

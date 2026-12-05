@@ -59,6 +59,10 @@ ok('runner.exe + meta 丢失 + mtime 早 10s+ → not-ours', W({
 console.log('=== Windows：meta 能绑定本 PID 时按创建时间判定 ===');
 ok('绑定 + 创建时间一致（±5s）→ ours', W({ meta: goodMeta }) === 'ours');
 ok('绑定 + 创建时间差 >5s → not-ours', W({ meta: goodMeta, creationMs: 1_020_000 }) === 'not-ours');
+// 十一轮复审 P1：PID 被复用后创建时间变化，必须立刻判 not-ours（不能靠缓存授权旧身份）。
+ok('PID 复用（同 PID 创建时间变化）→ not-ours', W({
+  meta: goodMeta, pidMtimeMs: 1_000_000, creationMs: 2_000_000,
+}) === 'not-ours');
 ok('绑定 + startedAt=0 → uncertain', W({ meta: { ...goodMeta, startedAt: 0 } }) === 'uncertain');
 ok('绑定 + startedAt=null → uncertain', W({ meta: { ...goodMeta, startedAt: null } }) === 'uncertain');
 ok('绑定 + 创建时间取不到 → uncertain', W({ meta: goodMeta, creationMs: NaN }) === 'uncertain');
