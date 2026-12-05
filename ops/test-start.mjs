@@ -274,5 +274,29 @@ if (process.platform !== 'win32') {
   }
 }
 
+// ── 阶段 2 的保留预算不可被首次采集挪用（合入后复核 P1，2026-12-05）──
+{
+  // 静态判据：首次采集必须用「留出 STOP_RESERVE_MS 之后」的 deadline，
+  // 否则慢采集能把 30s 全吃掉，阶段 2 只剩几毫秒 → --daemon 中止但旧实例已停 → 服务下线。
+  const src = readFileSync(new URL('./start.mjs', import.meta.url), 'utf8');
+  ok('首次采集留出阶段 2 的保留预算',
+    /const\s+graceBudgetEnd\s*=\s*stopDeadline\s*-\s*STOP_RESERVE_MS/.test(src)
+      && /collectInstance\(graceBudgetEnd\)/.test(src),
+    '首次采集应使用 graceBudgetEnd，不是 stopDeadline');
+  // 阶段 2 拆成两段：确认段不许吃强制段，强制段独立计时（2026-12-05 复核 P1 第二次修正）。
+  ok('阶段 2 确认段钳在强制段之前',
+    /const\s+confirmDeadline\s*=\s*stopDeadline\s*-\s*STOP_KILL_MS/.test(src)
+      && /collectInstance\(confirmDeadline\)/.test(src),
+    '确认段应使用 stopDeadline - STOP_KILL_MS');
+  ok('强制段独立于前面所有预算',
+    /const\s+killDeadline\s*=\s*Date\.now\(\)\s*\+\s*STOP_KILL_MS/.test(src),
+    '强制段不能被确认段吃满后跳过');
+  ok('保留预算拆成确认段 + 强制段',
+    /STOP_RESERVE_MS\s*=\s*STOP_CONFIRM_MS\s*\+\s*STOP_KILL_MS/.test(src));
+  ok('阶段 1 与首次采集共用同一上限',
+    /Math\.min\(start \+ STOP_GRACE_MS, graceBudgetEnd\)/.test(src));
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);
+

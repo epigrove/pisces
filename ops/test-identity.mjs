@@ -82,21 +82,34 @@ ok('meta 缺失 + 默认 dsh/koi → ours', P({ meta: null }) === 'ours');
 ok('profile 前缀不误匹配（koi vs koi2）→ not-ours', P({
   meta: { pid: 100, bin: '/opt/dsh', profile: 'koi' },
   cmdline: 'node /opt/dsh --profile koi2',
-}) === 'not-ours');
+}) === 'uncertain');
 ok('stale meta 的自定义 profile 与命令行不符 → not-ours', P({
   meta: { pid: 888, bin: '/opt/dsh', profile: 'koi2' },
   cmdline: 'node /opt/dsh --profile koi',
-}) === 'not-ours');
+}) === 'uncertain');
 ok('bin 不符 → not-ours', P({
   meta: { pid: 888, bin: '/opt/runner', profile: 'koi2' },
   cmdline: 'node /opt/other --profile koi2',
-}) === 'not-ours');
+}) === 'uncertain');
 ok('命令行读不到 → uncertain', P({ cmdline: '' }) === 'uncertain');
 // 十轮复审 P3：POSIX 上反斜杠是合法文件名字符，不能被当路径分隔符（否则 /opt/foo\bar 撞成 bar）。
 ok('POSIX 反斜杠文件名不被切分 → not-ours', P({
   meta: { pid: 888, bin: '/opt/foo\\bar', profile: 'koi' },
   cmdline: '/opt/bar --profile koi',
-}) === 'not-ours');
+}) === 'uncertain');
+
+// 说明（2026-12-05 复核 P1）：POSIX 指纹匹配失败一律保守判 uncertain——
+// 进程可能自己清空/改写 argv，判 not-ours 会被当成「没有实例」而起第二个。
+// 所以要防的是「误匹配成 koi2」，那仍然测（匹配成 ours 才算误判），但「匹配失败」不再是 not-ours。
+
+// ── argv 被清空（/proc/<pid>/cmdline 返回 NUL → 空格）必须判 uncertain（2026-12-05 复核 P1）──
+{
+  const P = (o) => decideIdentity({ platform: 'posix', pid: 100, ...o });
+  ok('空白命令行 → uncertain', P({ meta: null, cmdline: '   ' }) === 'uncertain');
+  ok('空命令行 → uncertain', P({ meta: null, cmdline: '' }) === 'uncertain');
+  ok('仅 NUL 转空白仍 uncertain', P({ meta: { pid: 888, profile: 'koi' }, cmdline: '\u0000\u0000'.replace(/\u0000/g, ' ') }) === 'uncertain');
+  ok('正常命令行不受影响', P({ meta: null, cmdline: 'node /usr/bin/dsh --profile koi' }) === 'ours');
+}
 
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail > 0 ? 1 : 0);

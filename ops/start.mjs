@@ -271,11 +271,31 @@ export function decideIdentity({
     return 'uncertain';
   }
 
-  if (!cmdline) return 'uncertain'; // 读不到命令行不猜测
+  /**
+   * 读不到命令行 → uncertain，**空白也算读不到**（2026-12-05 复核实测的 P1）。
+   *
+   * `/proc/<pid>/cmdline` 在进程清空 argv 后返回的是 NUL 字节；`cmdlineOf` 把 NUL 换成空格，
+   * 于是拿到 `'   '` ——  `if (!cmdline)` 判不出这种「读到了但什么都没读到」，
+   * 一路走到下面的 token 匹配失败 → `not-ours` → 被当成「没有实例」→ 起第二个。
+   * 必须在这里拦住：内容为空或全是空白，一律 uncertain，不去猜它是不是我们的。
+   */
+  const trimmed = String(cmdline ?? '').trim();
+  if (trimmed === '') return 'uncertain'; // 读不到命令行不猜测（含 argv 被清空）
   // 用 token 边界匹配，避免 profile "koi" 误匹配 "koi2"。
   const binRe = new RegExp(`(^|[\\\\/\\s])${escapeRe(binBase)}(?:\\s|$)`);
   const dshRe = /(^|[\\/\s])dsh(?:\.cmd|\.exe)?(?:\s|$)/;
-  return isProfileInCmdline(cmdline, profile) && (binRe.test(cmdline) || dshRe.test(cmdline)) ? 'ours' : 'not-ours';
+  if (isProfileInCmdline(cmdline, profile) && (binRe.test(cmdline) || dshRe.test(cmdline))) return 'ours';
+  /**
+   * 匹配失败**不等于**「不是我们的」（2026-12-05 复核实测的 P1）。
+   *
+   * POSIX 下命令行可能被进程自己改掉：只清空参数保留 argv[0]、或把 `--profile koi` 抹掉。
+   * 此时指纹必然匹配失败，但那个进程**就是**我们的实例。判 not-ours 的代价是
+   * 「当成没有实例」→ 删 PID 文件 → --daemon 起第二个 → 两个实例抢同一通道。
+   *
+   * 所以只认「确认是自己的」，无法确认一律 uncertain —— 这是唯一既不会误杀也不会起双实例的方向。
+   * 真正的「不是我们的」由 pidStatus() 的 meta 冲突 / Windows 映像名 / mtime 复用证据判定。
+   */
+  return 'uncertain';
 }
 
 /** 采集运行时信号并做身份判定。采集失败一律落入 uncertain，绝不猜测。 */
@@ -319,20 +339,38 @@ function pidStatus(pid, deadline = Infinity) {
 
 const STOP_BUDGET_MS = 30_000;
 const STOP_GRACE_MS = 5_000;   // SIGTERM 后留给清理钩子的时间
-const STOP_RESERVE_MS = 10_000; // 阶段 2「重新确认 + 强制停止」的不可挪用预算
+/**
+ * 阶段 2 的保留预算，拆成两段**各自不可挪用**：
+ *   确认段：重新采集一次身份（慢机器上 tasklist/ps 可能要好几秒）
+ *   强制段：发 SIGKILL / taskkill —— 这一段必须永远能执行，哪怕确认段已经吃满
+ * 2026-12-05 合入后复核 P1：只留一个 10s 总预留不够——c2 采集本身能吃到 deadline，
+ * 之后 killPid 因预算耗尽直接返回 false，SIGKILL 被跳过 → 旧实例已下线、新实例又起不来。
+ */
+const STOP_CONFIRM_MS = 6_000;  // 阶段 2 重新确认身份的上限
+const STOP_KILL_MS = 4_000;     // 阶段 2 强制结束的上限（不可被确认段挪用）
+const STOP_RESERVE_MS = STOP_CONFIRM_MS + STOP_KILL_MS;
 
 function stopAll() {
   // 十一轮复审 P1-2：同一绝对 deadline 贯穿首次采集、每轮采集与每次 kill（子进程 timeout 逐次钳制）。
   // 阶段 2 的确认 + 强制停止有独立保留预算，不会因阶段 1 的耗时被整段跳过。
   const start = Date.now();
   const stopDeadline = start + STOP_BUDGET_MS;
-  const graceDeadline = Math.min(start + STOP_GRACE_MS, stopDeadline - STOP_RESERVE_MS);
-  const first = collectInstance(stopDeadline);
+  // 阶段 2 的保留预算必须对**所有**前面的采集都不可挪用，包括首次采集。
+  // 2026-12-05 合入后复核 P1：原来首次采集吃的是完整 stopDeadline，慢采集可以把 30s
+  // 全部吃掉，阶段 2 只剩 100ms 甚至负预算 → 无法确认身份 → --daemon 中止，
+  // 而 SIGTERM 已发出、旧实例已退出 → 服务下线。
+  const graceBudgetEnd = stopDeadline - STOP_RESERVE_MS; // = 阶段 1 + 首次采集的总上限
+  const graceDeadline = Math.min(start + STOP_GRACE_MS, graceBudgetEnd);
+  const first = collectInstance(graceBudgetEnd);
   if (first.uncertain) { say('⚠️ PID 文件存在但身份无法确认，请人工确认（拒绝盲目停止/启动，避免双实例）'); return false; }
   const pids = first.pids;
   if (pids.length === 0) { say('没有在运行的实例'); removePidFiles(); return true; }
   say(`停止旧实例: ${pids.join(' ')}`);
-  for (const p of pids) killPid(p, false, stopDeadline); // POSIX SIGTERM；Windows taskkill /F /T
+  // 首次 SIGTERM / taskkill 只给 kill 段预算：不能让它吞掉阶段 2 的确认/强制预算。
+  // 用**相对时间**而不是 start+N：首次采集本身可能就花掉十几秒，绝对基准会让这里直接过期、
+  // 把 SIGTERM 整个跳掉（2026-12-05 复核实测）。
+  const firstKillDeadline = Math.min(Date.now() + STOP_KILL_MS, stopDeadline - STOP_CONFIRM_MS);
+  for (const p of pids) killPid(p, false, firstKillDeadline); // POSIX SIGTERM；Windows taskkill /F /T
 
   // 阶段 1：优雅退出窗口。中间容忍瞬态 uncertain（进程正在退出），采集钳制在 graceDeadline 内。
   while (Date.now() < graceDeadline) {
@@ -341,19 +379,48 @@ function stopAll() {
     if (!c.uncertain && c.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
   }
 
-  // 阶段 2：保留预算内重新确认（不缓存，重新读创建时间），确认是本实例才强制结束。
-  const c2 = collectInstance(stopDeadline);
-  if (c2.uncertain) { say('⚠️ 停止后身份无法确认，请人工检查'); return false; }
-  for (const p of c2.pids) killPid(p, true, stopDeadline);
-  if (c2.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
+  // 阶段 2a：确认段——重新采集身份，deadline 钳在 CONFIRM 段内，不许吃到强制段。
+  const confirmDeadline = stopDeadline - STOP_KILL_MS;
+  const c2 = collectInstance(confirmDeadline);
+  /**
+   * 瞬态 uncertain 不能判死：SIGTERM 之后进程正在退出，`isAlive()` 与读 cmdline 之间可能落空，
+   * 这时「身份无法确认」其实多半是「已经退了」。判死的代价是「旧实例已停、新实例没起」= 服务下线。
+   * 所以：uncertain 就不发强制信号（安全），但继续往下交给阶段 3 复核存活。
+   */
+  /**
+   * ⚠️ `collectInstance()` 在 uncertain 时返回的是 `pids: []`——**空数组不等于已停止**。
+   * 这里绝不能只凭 `c2.pids.length === 0` 就 removePidFiles + 返回成功：
+   * 实测「进程忽略 SIGTERM 且清空命令行」时会持续 uncertain，旧 PID 还活着却被当成已停，
+   * --daemon 随即起第二个实例（2026-12-05 复核实测的起双实例 P1）。
+   * 所以 uncertain 必须**带着这个不确定性**往下走，由阶段 3 用「确认为空的采集」来判定。
+   */
+  let stillUnknown = c2.uncertain;
+  if (c2.uncertain) say('（确认段身份暂不确定，跳过强制信号，交由复核阶段判定）');
+  // 阶段 2b：强制段——确认段吃满也不影响这里：发信号本身毫秒级，给足 STOP_KILL_MS 即可。
+  // ⚠️ kill 的返回值**不能**直接判失败：进程可能在 c2 快照之后自己退了，
+  // POSIX 的 process.kill 会抛 ESRCH、killPid 返回 false —— 此时实例其实已停。
+  // 所以这里只发信号，成败一律交给阶段 3 复核存活状态（2026-12-05 复核实测的 P1）。
+  const killDeadline = Date.now() + STOP_KILL_MS;
+  for (const p of c2.pids) killPid(p, true, killDeadline);
+  if (!stillUnknown && c2.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
 
-  // 阶段 3：等强制结束生效，仍在同一 deadline 内逐轮确认。
-  while (Date.now() < stopDeadline) {
+  // 阶段 3：等强制结束生效，在「killDeadline 之后」再给一段确认窗口。
+  // 原来这里用 stopDeadline，阶段 2b 一旦吃满，循环一次都不跑就直接报失败——
+  // 强制结束明明成功了却误报（同一轮复核实测）。
+  const verifyDeadline = Math.max(stopDeadline, Date.now() + STOP_KILL_MS);
+  while (Date.now() < verifyDeadline) {
     spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},300)'], { timeout: 1000 });
-    const c3 = collectInstance(stopDeadline);
-    if (c3.uncertain) { say('⚠️ 停止后身份无法确认，请人工检查'); return false; }
-    if (c3.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
+    const c3 = collectInstance(verifyDeadline);
+    // 瞬态不确定继续等（一次读不到就判死会把成功的停止报成失败）；
+    // 但只有**确认无实例**的空采集才算停干净，uncertain 的空数组不算。
+    if (!c3.uncertain && c3.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
+    if (!c3.uncertain) stillUnknown = false;
   }
+  // 兜底：循环可能一次都没跑（verifyDeadline 已被耗尽）。再确认一次存活——进程其实已经退出就判成功，
+  // 不要因为「没轮到确认」就把一次成功的停止报成失败（会让 --daemon 中止、PID 文件残留）。
+  const last = collectInstance(verifyDeadline + STOP_CONFIRM_MS);
+  if (!last.uncertain && last.pids.length === 0) { say('已停止'); removePidFiles(); return true; }
+  if (last.uncertain || stillUnknown) say('⚠️ 停止后身份持续无法确认（进程可能已退出但读不到），请人工确认后再删 PID 文件');
   say('⚠️ 超过停止时限或仍有进程未能停止（kill 失败或身份无法确认），请手动检查');
   return false;
 }
